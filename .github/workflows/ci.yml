@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: homeservices
+          POSTGRES_USER: homeservices
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U homeservices -d homeservices"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_MIGRATION_URL: postgresql://homeservices@localhost:5432/homeservices?schema=public
+      AUTH_SECRET: ci-test-secret-ci-test-secret-ci-test-1234
+      AUTH_URL: http://127.0.0.1:3000
+      NEXTAUTH_URL: http://127.0.0.1:3000
+      DEMO_MODE: 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Enable pnpm
+        run: corepack enable
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client
+        run: pnpm db:generate
+      - name: Validate Prisma schema
+        run: pnpm db:validate
+      - name: Apply migrations
+        run: pnpm db:migrate
+      - name: Provision restricted runtime roles
+        run: |
+          APP_PASSWORD="$(openssl rand -hex 32)"
+          IDENTITY_PASSWORD="$(openssl rand -hex 32)"
+          export DATABASE_URL="postgresql://homeservices_app:${APP_PASSWORD}@localhost:5432/homeservices?schema=public"
+          export AUTH_DATABASE_URL="postgresql://homeservices_identity:${IDENTITY_PASSWORD}@localhost:5432/homeservices?schema=public"
+          pnpm db:provision-runtime-roles
+          pnpm db:verify-runtime-roles
+          echo "DATABASE_URL=${DATABASE_URL}" >> "$GITHUB_ENV"
+          echo "AUTH_DATABASE_URL=${AUTH_DATABASE_URL}" >> "$GITHUB_ENV"
+      - name: Check formatting
+        run: pnpm format
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit and integration tests
+        run: pnpm test
+      - name: Production build
+        run: pnpm build
+      - name: Install Chromium
+        run: pnpm test:e2e:install
+      - name: Chromium smoke test
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+          PLAYWRIGHT_WEB_SERVER_COMMAND: node_modules/.bin/next start --hostname 127.0.0.1
+          AUTH_URL: http://127.0.0.1:3000
+          NEXTAUTH_URL: http://127.0.0.1:3000
+        run: pnpm test:e2e

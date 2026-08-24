@@ -1,0 +1,22 @@
+# dependencies and build output
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# environment and local services
+.env
+.env.local
+!.env.example
+postgres-data/
+
+# generated Prisma client and test output
+src/generated/prisma/
+playwright-report/
+test-results/
+coverage/
+
+# editor and operating system files
+.DS_Store
+.idea/
+.vscode/

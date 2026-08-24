@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MANAGER
+  RESPONDER
+  VIEWER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  REMOVED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum CapabilityPurpose {
+  INVITATION
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+model User {
+  id               String       @id @default(uuid()) @db.Uuid
+  email            String       @unique @db.Citext
+  name             String?
+  passwordHash     String?      @map("password_hash")
+  emailVerifiedAt  DateTime?    @map("email_verified_at") @db.Timestamptz(6)
+  failedLoginCount Int          @default(0) @map("failed_login_count")
+  lockedUntil      DateTime?    @map("locked_until") @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships      Membership[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(uuid()) @db.Uuid
+  userId            String  @map("user_id") @db.Uuid
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refreshToken      String? @map("refresh_token")
+  accessToken       String? @map("access_token")
+  expiresAt         Int?    @map("expires_at")
+  tokenType         String? @map("token_type")
+  scope             String?
+  idToken           String? @map("id_token")
+  sessionState      String? @map("session_state")
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime @db.Timestamptz(6)
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model CapabilityToken {
+  id         String            @id @default(uuid()) @db.Uuid
+  tokenHash  String            @unique @map("token_hash")
+  purpose    CapabilityPurpose
+  targetId   String            @map("target_id") @db.Uuid
+  expiresAt  DateTime          @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime?         @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([purpose, targetId])
+  @@map("capability_tokens")
+}
+
+model Organization {
+  id          String       @id @default(uuid()) @db.Uuid
+  slug        String       @unique
+  name        String
+  timezone    String       @default("UTC")
+  logoUrl     String?      @map("logo_url")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships Membership[]
+
+  @@map("organizations")
+}
+
+model OrganizationSettings {
+  id                        String   @id @default(uuid()) @db.Uuid
+  organizationId            String   @unique @map("organization_id") @db.Uuid
+  timezone                  String
+  serviceCategory           String?  @map("service_category")
+  website                   String?
+  brandVoice                String?  @map("brand_voice")
+  responseGuidelines        String?  @map("response_guidelines")
+  wordsToUse                String[] @default([]) @map("words_to_use")
+  wordsToAvoid              String[] @default([]) @map("words_to_avoid")
+  defaultSignOff            String?  @map("default_sign_off")
+  requireResponseApproval   Boolean  @default(true) @map("require_response_approval")
+  defaultAlertNotifications Boolean  @default(true) @map("default_alert_notifications")
+  employeeNames             String[] @default([]) @map("employee_names")
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@map("organization_settings")
+}
+
+model OnboardingProgress {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @unique @map("organization_id") @db.Uuid
+  currentStep    Int       @default(1) @map("current_step")
+  completedSteps Int[]     @default([]) @map("completed_steps")
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@map("onboarding_progress")
+}
+
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  role           MembershipRole   @default(RESPONDER)
+  status         MembershipStatus @default(ACTIVE)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, id])
+  @@index([userId, status])
+  @@map("memberships")
+}
+
+model Invitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  email          String           @db.Citext
+  role           MembershipRole
+  status         InvitationStatus @default(PENDING)
+  inviterId      String           @map("inviter_id") @db.Uuid
+  expiresAt      DateTime         @map("expires_at") @db.Timestamptz(6)
+  acceptedAt     DateTime?        @map("accepted_at") @db.Timestamptz(6)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, email, status])
+  @@unique([organizationId, id])
+  @@index([organizationId, status, expiresAt])
+  @@map("invitations")
+}
