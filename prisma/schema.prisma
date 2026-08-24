@@ -13,6 +13,8 @@ enum MembershipRole {
   MANAGER
   RESPONDER
   VIEWER
+  DISPATCHER
+  TECHNICIAN
 }
 
 enum MembershipStatus {

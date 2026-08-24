@@ -1,12 +1,35 @@
 import type { MembershipRole } from '@/generated/prisma/client';
 
 /**
- * Minimal permission surface for the foundation shell. Task 4 rewrites this for
- * the home-services role matrix (OWNER / MANAGER / DISPATCHER / TECHNICIAN) and
- * the full domain permission set.
+ * Home-services permission surface. Every membership role maps to the set of
+ * domain permissions it grants on the server; `hasPermission` is the single
+ * authorization check used by tenant repository transactions.
+ *
+ * DISPATCHER and TECHNICIAN are new field-operations roles. RESPONDER and
+ * VIEWER are legacy roles retained for migrated tenants and grant only
+ * `workspace:read`.
  */
 export const permissions = [
   'workspace:read',
+  'leads:read',
+  'leads:write',
+  'leads:assign',
+  'customers:read',
+  'customers:write',
+  'estimates:read',
+  'estimates:write',
+  'estimates:approve',
+  'technicians:read',
+  'technicians:write',
+  'schedule:read',
+  'schedule:write',
+  'schedule:dispatch',
+  'communications:read',
+  'communications:write',
+  'reviews:read',
+  'reviews:write',
+  'campaigns:read',
+  'campaigns:write',
   'settings:read',
   'settings:write',
   'team:read',
@@ -18,18 +41,43 @@ export type Permission = (typeof permissions)[number];
 
 const allPermissions = new Set<Permission>(permissions);
 
-const baselinePermissions: Permission[] = ['workspace:read'];
+const managerPermissions = new Set<Permission>(
+  permissions.filter((permission) => permission !== 'organization:ownership'),
+);
+
+const dispatcherPermissions = new Set<Permission>([
+  'workspace:read',
+  'leads:read',
+  'customers:read',
+  'technicians:read',
+  'technicians:write',
+  'schedule:read',
+  'schedule:write',
+  'schedule:dispatch',
+  'communications:read',
+  'communications:write',
+]);
+
+const technicianPermissions = new Set<Permission>([
+  'workspace:read',
+  'schedule:read',
+  'customers:read',
+]);
+
+const baselinePermissions = new Set<Permission>(['workspace:read']);
 
 /** The single authoritative server-side role matrix. */
-export const rolePermissions: Readonly<Record<MembershipRole, ReadonlySet<Permission>>> = {
-  OWNER: allPermissions,
-  ADMIN: new Set(
-    permissions.filter((permission) => permission !== 'organization:ownership'),
-  ),
-  MANAGER: new Set([...baselinePermissions, 'settings:read', 'team:read']),
-  RESPONDER: new Set(baselinePermissions),
-  VIEWER: new Set(baselinePermissions),
-};
+export const rolePermissions: Readonly<Record<MembershipRole, ReadonlySet<Permission>>> =
+  {
+    OWNER: allPermissions,
+    // ADMIN is kept equivalent to OWNER for backward compatibility with legacy tenants.
+    ADMIN: allPermissions,
+    MANAGER: managerPermissions,
+    DISPATCHER: dispatcherPermissions,
+    TECHNICIAN: technicianPermissions,
+    RESPONDER: baselinePermissions,
+    VIEWER: baselinePermissions,
+  };
 
 export function hasPermission(role: MembershipRole, permission: Permission): boolean {
   return rolePermissions[role].has(permission);
