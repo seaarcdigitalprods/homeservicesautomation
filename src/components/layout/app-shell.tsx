@@ -8,8 +8,10 @@ import { HomeservicesMark } from '@/components/brand/homeservices-mark';
 import { OrganizationSwitcher } from '@/components/layout/organization-switcher';
 import type { OrganizationOption } from '@/components/layout/organization-switcher';
 import {
-  administrationNavigationItems,
-  workflowNavigationItems,
+  resolveMembershipRole,
+  visibleNavigationSections,
+  type NavigationItem,
+  type NavigationSection,
 } from '@/components/layout/navigation';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/components/ui/cn';
@@ -28,26 +30,34 @@ type AppShellProps = {
   orgSlug?: string;
   organizations?: readonly OrganizationOption[];
   role?: string;
+  /** Runtime counts rendered as badges, keyed by navigation `badgeKey`. */
+  badgeCounts?: Readonly<Record<string, number>>;
 };
 
 function NavList({
+  sections,
   activeItem,
   orgSlug,
+  badgeCounts,
   mobile = false,
 }: {
+  sections: readonly NavigationSection[];
   activeItem: string;
   orgSlug?: string;
+  badgeCounts?: Readonly<Record<string, number>>;
   mobile?: boolean;
 }) {
-  const renderItems = (items: typeof workflowNavigationItems) =>
+  const renderItems = (items: readonly NavigationItem[]) =>
     items.map((item) => {
       const Icon = item.icon;
       const active = item.label === activeItem;
       const href = orgSlug ? item.href.replace('{orgSlug}', orgSlug) : '/onboarding';
+      const badgeCount = item.badgeKey ? badgeCounts?.[item.badgeKey] : undefined;
       return (
         <a
           key={item.label}
           href={href}
+          aria-current={active ? 'page' : undefined}
           className={cn(
             'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
             active
@@ -57,24 +67,25 @@ function NavList({
         >
           <Icon className="size-4 shrink-0" aria-hidden="true" />
           <span className={cn(!mobile && 'lg:hidden xl:inline')}>{item.label}</span>
+          {badgeCount ? (
+            <span className="ml-auto rounded-full bg-brand px-1.5 text-[11px] font-semibold leading-4 text-white">
+              {badgeCount}
+            </span>
+          ) : null}
         </a>
       );
     });
 
   return (
     <nav aria-label="Primary navigation" className="space-y-5">
-      <div>
-        <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.13em] text-[#9da2ad]">
-          Workspace
-        </p>
-        <div className="space-y-0.5">{renderItems(workflowNavigationItems)}</div>
-      </div>
-      <div>
-        <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.13em] text-[#9da2ad]">
-          Manage
-        </p>
-        <div className="space-y-0.5">{renderItems(administrationNavigationItems)}</div>
-      </div>
+      {sections.map((section) => (
+        <div key={section.heading}>
+          <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.13em] text-[#9da2ad]">
+            {section.heading}
+          </p>
+          <div className="space-y-0.5">{renderItems(section.items)}</div>
+        </div>
+      ))}
     </nav>
   );
 }
@@ -86,6 +97,7 @@ export function AppShell({
   orgSlug,
   organizations,
   role = 'Owner',
+  badgeCounts,
 }: AppShellProps) {
   const organizationName = orgSlug
     ? orgSlug
@@ -94,6 +106,7 @@ export function AppShell({
         .map((word) => word[0]?.toUpperCase() + word.slice(1))
         .join(' ')
     : 'Your organization';
+  const sections = visibleNavigationSections(resolveMembershipRole(role));
   return (
     <ToastProvider>
       <div className="min-h-screen bg-background lg:grid lg:grid-cols-[72px_1fr] xl:grid-cols-[232px_1fr]">
@@ -107,7 +120,12 @@ export function AppShell({
               organizations={organizations}
             />
           </div>
-          <NavList activeItem={activeItem} orgSlug={orgSlug} />
+          <NavList
+            sections={sections}
+            activeItem={activeItem}
+            orgSlug={orgSlug}
+            badgeCounts={badgeCounts}
+          />
           <div className="mt-auto border-t border-white/10 px-2 pt-4 lg:hidden xl:block">
             <p className="text-xs font-semibold text-white">Alex Morgan</p>
             <p className="mt-1 text-[10px] text-[#858a96]">{role}</p>
@@ -137,7 +155,13 @@ export function AppShell({
                     organizations={organizations}
                   />
                 </div>
-                <NavList activeItem={activeItem} orgSlug={orgSlug} mobile />
+                <NavList
+                  sections={sections}
+                  activeItem={activeItem}
+                  orgSlug={orgSlug}
+                  badgeCounts={badgeCounts}
+                  mobile
+                />
               </DialogContent>
             </Dialog>
             <p className="min-w-0 flex-1 truncate text-sm font-bold">{title}</p>
