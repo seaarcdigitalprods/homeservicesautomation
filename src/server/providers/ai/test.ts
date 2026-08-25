@@ -1,9 +1,33 @@
 import type {
   AICompletionParams,
   AICompletionResult,
+  AIContentPart,
   AIProvider,
   AIStructuredCompletionParams,
 } from './types';
+
+/**
+ * Deterministic string key for a message's content. Plain strings pass through
+ * unchanged (so existing text-only prompt keys stay stable), and multimodal
+ * part lists are serialized as their text parts joined with a newline plus an
+ * `[image:<url>]` marker per image — enough for tests to register and assert
+ * canned responses keyed by the exact prompt the service sends.
+ */
+function contentKey(content: string | AIContentPart[]): string {
+  if (typeof content === 'string') return content;
+  return content
+    .map((part) => (part.type === 'text' ? part.text : `[image:${part.imageUrl}]`))
+    .join('\n');
+}
+
+/**
+ * Compute the exact response key {@link TestAIProvider} will look up for a
+ * given message list. Exported so feature tests can register canned responses
+ * keyed by the precise prompt the service sends, including multimodal turns.
+ */
+export function promptKey(messages: { content: string | AIContentPart[] }[]): string {
+  return messages.map((message) => contentKey(message.content)).join('|');
+}
 
 /**
  * In-memory AI provider for tests. Callers register canned responses keyed by
@@ -22,8 +46,7 @@ export class TestAIProvider implements AIProvider {
   }
 
   async complete(params: AICompletionParams): Promise<AICompletionResult> {
-    const key = params.messages.map((message) => message.content).join('|');
-    return this.responses.get(key) ?? { content: '{}' };
+    return this.responses.get(promptKey(params.messages)) ?? { content: '{}' };
   }
 
   async completeWithSchema<T>(params: AIStructuredCompletionParams<T>): Promise<T> {

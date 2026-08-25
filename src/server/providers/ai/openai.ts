@@ -5,6 +5,7 @@ import {
   AIParsingError,
   type AICompletionParams,
   type AICompletionResult,
+  type AIContentPart,
   type AIMessage,
   type AIProvider,
   type AIStructuredCompletionParams,
@@ -33,6 +34,28 @@ function jsonInstruction(jsonSchema: unknown): string {
 function withJsonInstruction(params: AICompletionParams, jsonSchema: unknown): AICompletionParams {
   const instruction: AIMessage = { role: 'system', content: jsonInstruction(jsonSchema) };
   return { ...params, messages: [instruction, ...params.messages] };
+}
+
+/**
+ * Map the provider-agnostic message content onto the OpenAI content shape:
+ * plain strings pass through, and multimodal part lists become OpenAI
+ * `text` / `image_url` content parts so vision-capable models (e.g. gpt-4o)
+ * can read uploaded photos.
+ */
+function toOpenAIContent(
+  content: string | AIContentPart[],
+): string | OpenAI.ChatCompletionContentPart[] {
+  if (typeof content === 'string') return content;
+  return content.map((part) => {
+    if (part.type === 'text') {
+      return { type: 'text' as const, text: part.text };
+    }
+    const image_url: OpenAI.ChatCompletionContentPartImage.ImageURL = {
+      url: part.imageUrl,
+      ...(part.detail ? { detail: part.detail } : {}),
+    };
+    return { type: 'image_url' as const, image_url };
+  });
 }
 
 /** Append the failed output and a corrective user message for the retry attempt. */
@@ -86,7 +109,7 @@ export class OpenAIProvider implements AIProvider {
       model: this.model,
       messages: params.messages.map((message) => ({
         role: message.role,
-        content: message.content,
+        content: toOpenAIContent(message.content),
       })) as OpenAI.ChatCompletionMessageParam[],
       ...(params.temperature !== undefined && { temperature: params.temperature }),
       ...(params.maxTokens !== undefined && { max_tokens: params.maxTokens }),

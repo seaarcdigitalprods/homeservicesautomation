@@ -4,10 +4,23 @@ import type { z } from 'zod';
  * A single message in a chat-style completion request. Roles mirror the
  * OpenAI chat-completion message roles so the abstraction maps cleanly to the
  * underlying provider without leaking SDK types into feature code.
+ *
+ * `content` is a plain string for text-only turns, or an ordered list of
+ * {@link AIContentPart}s for multimodal (vision) turns — e.g. a user message
+ * that pairs an instruction with one or more photos. Image parts carry a URL
+ * (a pre-signed object URL or a base64 data URL) the model can fetch.
  */
+export type AITextPart = { type: 'text'; text: string };
+export type AIImagePart = {
+  type: 'image';
+  imageUrl: string;
+  detail?: 'auto' | 'low' | 'high';
+};
+export type AIContentPart = AITextPart | AIImagePart;
+
 export type AIMessage = {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | AIContentPart[];
 };
 
 export type AICompletionParams = {

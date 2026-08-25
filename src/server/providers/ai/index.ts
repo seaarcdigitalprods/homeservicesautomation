@@ -4,7 +4,7 @@ import type { AIProvider } from './types';
 
 export * from './types';
 export { OpenAIProvider } from './openai';
-export { TestAIProvider } from './test';
+export { TestAIProvider, promptKey } from './test';
 
 let _aiProvider: AIProvider | null = null;
 
