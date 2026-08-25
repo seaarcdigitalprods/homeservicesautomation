@@ -27,7 +27,11 @@
     "db:verify-runtime-roles": "tsx scripts/verify-local-db-roles.ts",
     "db:provision-local": "tsx scripts/provision-local-db-roles.ts",
     "db:verify-local": "tsx scripts/verify-local-db-roles.ts",
-    "db:setup-local": "prisma migrate deploy && tsx scripts/provision-local-db-roles.ts && tsx scripts/verify-local-db-roles.ts && prisma generate"
+    "db:setup-local": "prisma migrate deploy && tsx scripts/provision-local-db-roles.ts && tsx scripts/verify-local-db-roles.ts && prisma generate",
+    "db:seed": "tsx prisma/seed.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@auth/prisma-adapter": "2.11.3",

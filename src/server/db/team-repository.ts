@@ -108,7 +108,7 @@ export function createTeamRepository(): TeamRepository {
     async listTeam(userId, organizationId) {
       return withTenantRepository({ userId, organizationId }, 'team:read', async (repo) => {
         const memberRows = await repo.db.$queryRaw<TeamMemberRow[]>`
-          SELECT membership_id, user_id, email, name, role, status, created_at
+          SELECT membership_id, user_id, email, name, membership_role, membership_status, created_at
           FROM team_list_members(${repo.organizationId}::uuid)
         `;
         const invitations = await repo.db.invitation.findMany({
@@ -131,7 +131,7 @@ export function createTeamRepository(): TeamRepository {
     async listLinkableMemberships(userId, organizationId) {
       return withTenantRepository({ userId, organizationId }, 'settings:read', async (repo) => {
         const rows = await repo.db.$queryRaw<TeamMemberRow[]>`
-          SELECT membership_id, user_id, email, name, role, status, created_at
+          SELECT membership_id, user_id, email, name, membership_role, membership_status, created_at
           FROM team_list_members(${repo.organizationId}::uuid)
         `;
         return rows
@@ -151,7 +151,7 @@ export function createTeamRepository(): TeamRepository {
         }
 
         const memberRows = await repo.db.$queryRaw<TeamMemberRow[]>`
-          SELECT membership_id, user_id, email, name, role, status, created_at
+          SELECT membership_id, user_id, email, name, membership_role, membership_status, created_at
           FROM team_list_members(${repo.organizationId}::uuid)
         `;
         const alreadyMember = memberRows.some(
