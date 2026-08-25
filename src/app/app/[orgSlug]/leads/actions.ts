@@ -28,7 +28,7 @@ export async function updateLeadStatusAction(
   }
 
   const repo = createLeadRepository();
-  const updated = await repo.updateLeadStatus(ctx.organizationId, leadId, status);
+  const updated = await repo.updateLeadStatus(ctx.userId, ctx.organizationId, leadId, status);
   if (!updated) return { ok: false, error: 'This lead could not be found.' };
 
   revalidatePath(`/app/${ctx.organizationSlug}/leads`);
@@ -54,7 +54,7 @@ export async function convertLeadToCustomerAction(
   }
 
   const repo = createLeadRepository();
-  const result = await repo.convertLeadToCustomer(ctx.organizationId, leadId);
+  const result = await repo.convertLeadToCustomer(ctx.userId, ctx.organizationId, leadId);
   if (!result) return { ok: false, error: 'This lead could not be found.' };
 
   revalidatePath(`/app/${ctx.organizationSlug}/leads`);

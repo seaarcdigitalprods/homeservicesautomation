@@ -21,8 +21,8 @@ export default async function LeadsPage({
   const session = await resolveSessionOrganization(orgSlug);
   const repo = createLeadRepository();
   const [leads, statusCounts] = await Promise.all([
-    repo.listLeads(session.organizationId),
-    repo.countLeadsByStatus(session.organizationId),
+    repo.listLeads(session.userId, session.organizationId),
+    repo.countLeadsByStatus(session.userId, session.organizationId),
   ]);
 
   const canConvert =

@@ -21,7 +21,7 @@ export default async function CustomersPage({
   const { orgSlug } = await params;
   const session = await resolveSessionOrganization(orgSlug);
   const repo = createCustomerRepository();
-  const customers = await repo.listCustomers(session.organizationId);
+  const customers = await repo.listCustomers(session.userId, session.organizationId);
 
   const canAddCustomer = hasPermission(session.role, 'customers:write');
 

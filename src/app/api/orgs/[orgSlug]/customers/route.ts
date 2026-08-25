@@ -43,7 +43,7 @@ export async function GET(
   const tag = searchParams.get('tag')?.trim() ?? '';
 
   const repo = createCustomerRepository();
-  let customers = await repo.listCustomers(org.organizationId);
+  let customers = await repo.listCustomers(org.userId, org.organizationId);
   if (query.length > 0) {
     customers = customers.filter((customer) =>
       [customer.name, customer.phone, customer.email]
@@ -85,7 +85,7 @@ export async function POST(
   const data = parsed.data;
 
   const repo = createCustomerRepository();
-  const customer = await repo.createCustomer({
+  const customer = await repo.createCustomer(org.userId, {
     organizationId: org.organizationId,
     name: data.name,
     phone: data.phone ?? null,

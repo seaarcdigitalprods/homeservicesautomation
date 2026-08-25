@@ -161,7 +161,7 @@ export default async function CustomerDetailPage({ params }: PageProps) {
   const { orgSlug, customerId } = await params;
   const session = await resolveSessionOrganization(orgSlug);
   const repo = createCustomerRepository();
-  const customer = await repo.getCustomer(session.organizationId, customerId);
+  const customer = await repo.getCustomer(session.userId, session.organizationId, customerId);
   if (!customer) notFound();
 
   const address = formatCustomerAddress(customer);

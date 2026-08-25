@@ -55,7 +55,7 @@ export async function GET(
       : null;
 
   const repo = createLeadRepository();
-  let leads = await repo.listLeads(org.organizationId);
+  let leads = await repo.listLeads(org.userId, org.organizationId);
   if (statusFilter) leads = leads.filter((lead) => lead.status === statusFilter);
 
   return NextResponse.json({ ok: true, leads });
@@ -88,7 +88,7 @@ export async function POST(
   const data = parsed.data;
 
   const repo = createLeadRepository();
-  const lead = await repo.createLead({
+  const lead = await repo.createLead(org.userId, {
     organizationId: org.organizationId,
     source: data.source,
     urgency: data.urgency,

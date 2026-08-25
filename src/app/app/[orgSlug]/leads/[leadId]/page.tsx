@@ -143,7 +143,7 @@ export default async function LeadDetailPage({ params }: PageProps) {
   const { orgSlug, leadId } = await params;
   const session = await resolveSessionOrganization(orgSlug);
   const repo = createLeadRepository();
-  const lead = await repo.getLead(session.organizationId, leadId);
+  const lead = await repo.getLead(session.userId, session.organizationId, leadId);
   if (!lead) notFound();
 
   const transcript = parseTranscript(lead.aiTranscript);

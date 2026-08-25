@@ -3,20 +3,27 @@ import type { LeadSource, LeadStatus, Urgency } from '@/generated/prisma/enums';
 import { getBasePrisma } from '@/server/db/prisma';
 
 /**
- * User-facing lead repository. Mirrors the `estimate-repository.ts` contract:
- * every method opens a short transaction, labels `app.organization_id` for RLS,
- * and scopes reads/writes by `organizationId` (the composite unique
- * `(organizationId, id)` keeps single-row lookups tenant-safe).
+ * User-facing lead repository. Every method opens a short transaction, labels
+ * the RLS/audit context with the resolved user and organization, and scopes
+ * reads/writes by `organizationId` (the composite unique `(organizationId, id)`
+ * keeps single-row lookups tenant-safe).
  *
- * The same RLS/role prerequisite described in `estimate-repository.ts` applies
- * to the `leads`, `call_logs`, `sms_logs`, and `customers` tables.
+ * Unlike `estimate-repository.ts` and `lead-ingestion.ts` (which carry no user
+ * session and await a `BYPASSRLS` role), these methods are invoked from
+ * authenticated page/action contexts, so each transaction sets both
+ * `app.user_id` and `app.organization_id` — satisfying the `tenant_isolation`
+ * policy's `app_has_active_membership(organization_id)` check.
  */
 
 async function setOrgContext(
   transaction: Prisma.TransactionClient,
+  userId: string,
   organizationId: string,
 ): Promise<void> {
-  await transaction.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+  await transaction.$executeRaw`
+    SELECT set_config('app.user_id', ${userId}, true),
+           set_config('app.organization_id', ${organizationId}, true)
+  `;
 }
 
 export type LeadSummary = {
@@ -92,19 +99,21 @@ export type CreateManualLeadInput = {
 };
 
 export interface LeadRepository {
-  listLeads(organizationId: string): Promise<LeadSummary[]>;
-  countLeadsByStatus(organizationId: string): Promise<Record<LeadStatus, number>>;
-  getLead(organizationId: string, leadId: string): Promise<LeadDetail | null>;
+  listLeads(userId: string, organizationId: string): Promise<LeadSummary[]>;
+  countLeadsByStatus(userId: string, organizationId: string): Promise<Record<LeadStatus, number>>;
+  getLead(userId: string, organizationId: string, leadId: string): Promise<LeadDetail | null>;
   updateLeadStatus(
+    userId: string,
     organizationId: string,
     leadId: string,
     status: LeadStatus,
   ): Promise<LeadSummary | null>;
   convertLeadToCustomer(
+    userId: string,
     organizationId: string,
     leadId: string,
   ): Promise<{ leadId: string; customerId: string } | null>;
-  createLead(input: CreateManualLeadInput): Promise<LeadSummary>;
+  createLead(userId: string, input: CreateManualLeadInput): Promise<LeadSummary>;
 }
 
 const LEAD_STATUSES: readonly LeadStatus[] = [
@@ -204,10 +213,10 @@ function toLeadDetail(
  */
 export function createLeadRepository(): LeadRepository {
   return {
-    async listLeads(organizationId) {
+    async listLeads(userId, organizationId) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const leads = await tx.lead.findMany({
           where: { organizationId },
           orderBy: { createdAt: 'desc' },
@@ -216,10 +225,10 @@ export function createLeadRepository(): LeadRepository {
       });
     },
 
-    async countLeadsByStatus(organizationId) {
+    async countLeadsByStatus(userId, organizationId) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const groups = await tx.lead.groupBy({
           by: ['status'],
           where: { organizationId },
@@ -232,10 +241,10 @@ export function createLeadRepository(): LeadRepository {
       });
     },
 
-    async getLead(organizationId, leadId) {
+    async getLead(userId, organizationId, leadId) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const lead = await tx.lead.findUnique({
           where: { organizationId_id: { organizationId, id: leadId } },
           include: {
@@ -249,10 +258,10 @@ export function createLeadRepository(): LeadRepository {
       });
     },
 
-    async updateLeadStatus(organizationId, leadId, status) {
+    async updateLeadStatus(userId, organizationId, leadId, status) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const existing = await tx.lead.findUnique({
           where: { organizationId_id: { organizationId, id: leadId } },
         });
@@ -262,10 +271,10 @@ export function createLeadRepository(): LeadRepository {
       });
     },
 
-    async convertLeadToCustomer(organizationId, leadId) {
+    async convertLeadToCustomer(userId, organizationId, leadId) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const lead = await tx.lead.findUnique({
           where: { organizationId_id: { organizationId, id: leadId } },
         });
@@ -293,10 +302,10 @@ export function createLeadRepository(): LeadRepository {
       });
     },
 
-    async createLead(input) {
+    async createLead(userId, input) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, input.organizationId);
+        await setOrgContext(tx, userId, input.organizationId);
         const lead = await tx.lead.create({
           data: {
             organizationId: input.organizationId,

@@ -12,7 +12,7 @@ import { getSessionContext } from '@/lib/auth/session';
 export type ResolveOrgResult =
   | { status: 401 }
   | { status: 404 }
-  | { status: 200; organizationId: string; role: MembershipRole };
+  | { status: 200; userId: string; organizationId: string; role: MembershipRole };
 
 export async function resolveOrgForApi(
   organizationSlug: string,
@@ -26,6 +26,7 @@ export async function resolveOrgForApi(
 
   return {
     status: 200,
+    userId: session.userId,
     organizationId: membership.id,
     role: membership.role,
   };

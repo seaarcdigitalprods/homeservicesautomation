@@ -10,16 +10,24 @@ import type {
 import { getBasePrisma } from '@/server/db/prisma';
 
 /**
- * User-facing customer repository. Mirrors the `estimate-repository.ts`
- * contract: every method opens a short transaction, labels
- * `app.organization_id` for RLS, and scopes reads/writes by `organizationId`.
+ * User-facing customer repository. Every method opens a short transaction,
+ * labels the RLS/audit context with the resolved user and organization, and
+ * scopes reads/writes by `organizationId`.
+ *
+ * Invoked from authenticated page/action contexts, each transaction sets both
+ * `app.user_id` and `app.organization_id` to satisfy the `tenant_isolation`
+ * policy's `app_has_active_membership(organization_id)` check.
  */
 
 async function setOrgContext(
   transaction: Prisma.TransactionClient,
+  userId: string,
   organizationId: string,
 ): Promise<void> {
-  await transaction.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+  await transaction.$executeRaw`
+    SELECT set_config('app.user_id', ${userId}, true),
+           set_config('app.organization_id', ${organizationId}, true)
+  `;
 }
 
 export type CustomerSummary = {
@@ -111,10 +119,11 @@ export type CreateCustomerInput = {
 };
 
 export interface CustomerRepository {
-  listCustomers(organizationId: string): Promise<CustomerSummary[]>;
-  getCustomer(organizationId: string, customerId: string): Promise<CustomerDetail | null>;
-  createCustomer(input: CreateCustomerInput): Promise<CustomerSummary>;
+  listCustomers(userId: string, organizationId: string): Promise<CustomerSummary[]>;
+  getCustomer(userId: string, organizationId: string, customerId: string): Promise<CustomerDetail | null>;
+  createCustomer(userId: string, input: CreateCustomerInput): Promise<CustomerSummary>;
   updateCustomerTags(
+    userId: string,
     organizationId: string,
     customerId: string,
     tags: string[],
@@ -246,10 +255,10 @@ function toCustomerDetail(row: CustomerDetailRow): CustomerDetail {
  */
 export function createCustomerRepository(): CustomerRepository {
   return {
-    async listCustomers(organizationId) {
+    async listCustomers(userId, organizationId) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const customers = await tx.customer.findMany({
           where: { organizationId },
           orderBy: { name: 'asc' },
@@ -258,10 +267,10 @@ export function createCustomerRepository(): CustomerRepository {
       });
     },
 
-    async getCustomer(organizationId, customerId) {
+    async getCustomer(userId, organizationId, customerId) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const customer = await tx.customer.findUnique({
           where: { organizationId_id: { organizationId, id: customerId } },
           include: {
@@ -277,10 +286,10 @@ export function createCustomerRepository(): CustomerRepository {
       });
     },
 
-    async createCustomer(input) {
+    async createCustomer(userId, input) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, input.organizationId);
+        await setOrgContext(tx, userId, input.organizationId);
         const customer = await tx.customer.create({
           data: {
             organizationId: input.organizationId,
@@ -300,10 +309,10 @@ export function createCustomerRepository(): CustomerRepository {
       });
     },
 
-    async updateCustomerTags(organizationId, customerId, tags) {
+    async updateCustomerTags(userId, organizationId, customerId, tags) {
       const prisma = getBasePrisma();
       return prisma.$transaction(async (tx) => {
-        await setOrgContext(tx, organizationId);
+        await setOrgContext(tx, userId, organizationId);
         const existing = await tx.customer.findUnique({
           where: { organizationId_id: { organizationId, id: customerId } },
         });

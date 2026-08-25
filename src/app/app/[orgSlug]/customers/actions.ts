@@ -43,7 +43,7 @@ export async function createCustomerAction(
   }
 
   const repo = createCustomerRepository();
-  const customer = await repo.createCustomer({
+  const customer = await repo.createCustomer(ctx.userId, {
     organizationId: ctx.organizationId,
     name,
     phone: String(formData.get('phone') ?? '').trim() || null,
@@ -77,6 +77,7 @@ export async function updateCustomerTagsAction(
 
   const repo = createCustomerRepository();
   const updated = await repo.updateCustomerTags(
+    ctx.userId,
     ctx.organizationId,
     customerId,
     tags,
