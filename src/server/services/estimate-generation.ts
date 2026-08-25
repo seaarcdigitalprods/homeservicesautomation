@@ -4,7 +4,11 @@ import type { AIMessage, AIProvider } from '@/server/providers/ai';
 import type { EstimateStatus } from '@/generated/prisma/enums';
 import type { StorageProvider } from '@/server/providers/storage';
 
-import { ingestAndAnalyzePhoto, type PhotoAnalysisResult, type PhotoFile } from './photo-analysis';
+import {
+  ingestAndAnalyzePhoto,
+  type PhotoAnalysisResult,
+  type PhotoFile,
+} from './photo-analysis';
 
 export type { EstimateStatus } from '@/generated/prisma/enums';
 export type { PhotoAnalysisResult, PhotoFile } from './photo-analysis';
@@ -13,7 +17,8 @@ export type { PhotoAnalysisResult, PhotoFile } from './photo-analysis';
 // AI extraction schema
 // ---------------------------------------------------------------------------
 
-export type EstimateLineItemCategory = 'LABOR' | 'MATERIAL' | 'EQUIPMENT' | 'PERMIT' | 'OTHER';
+export type EstimateLineItemCategory =
+  'LABOR' | 'MATERIAL' | 'EQUIPMENT' | 'PERMIT' | 'OTHER';
 
 /**
  * Structured extraction schema passed to `AIProvider.completeWithSchema`. The
@@ -132,6 +137,41 @@ export type PublicEstimateView = {
   company: EstimateCompanyBranding;
 };
 
+/**
+ * Customer contact snapshot shown on the owner-facing estimate builder. Sourced
+ * from the linked `Customer` when present, otherwise from the originating
+ * `Lead`. `null` for estimates created from scratch (no customer/lead link).
+ */
+export type EstimateCustomerSummary = {
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+};
+
+/** Lightweight row for the estimates list page (no line items or photos). */
+export type EstimateSummary = {
+  id: string;
+  status: EstimateStatus;
+  title: string;
+  total: number;
+  version: number;
+  createdAt: Date;
+  customerName: string | null;
+};
+
+/**
+ * Full estimate (line items + photos) augmented with the owner-view-only
+ * fields the builder page needs: the linked customer snapshot, the originating
+ * lead id, and the send/creation timestamps.
+ */
+export type EstimateDetail = EstimateRecord & {
+  customer: EstimateCustomerSummary | null;
+  leadId: string | null;
+  sentAt: Date | null;
+  createdAt: Date;
+};
+
 export type CreateEstimateLineItemInput = {
   description: string;
   category: EstimateLineItemCategory;
@@ -183,7 +223,10 @@ export type CreateEstimatePhotoInput = {
  */
 export interface EstimateRepository {
   getSettings(organizationId: string): Promise<EstimateSettings | null>;
-  getJobTemplate(organizationId: string, templateId: string): Promise<JobTemplateRecord | null>;
+  getJobTemplate(
+    organizationId: string,
+    templateId: string,
+  ): Promise<JobTemplateRecord | null>;
   createEstimate(input: CreateEstimateInput): Promise<EstimateRecord>;
   createEstimatePhoto(input: CreateEstimatePhotoInput): Promise<EstimatePhotoRecord>;
   updatePhotoAnalysis(photoId: string, analysis: PhotoAnalysisResult): Promise<void>;
@@ -191,11 +234,25 @@ export interface EstimateRepository {
     estimateId: string,
     accessToken: string,
   ): Promise<PublicEstimateView | null>;
-  approveEstimate(estimateId: string, accessToken: string): Promise<EstimateRecord | null>;
+  approveEstimate(
+    estimateId: string,
+    accessToken: string,
+  ): Promise<EstimateRecord | null>;
   rejectEstimate(
     estimateId: string,
     accessToken: string,
     reason: string,
+  ): Promise<EstimateRecord | null>;
+  /** List an organization's estimates (newest first) for the estimates list page. */
+  listEstimates(organizationId: string): Promise<EstimateSummary[]>;
+  /** Load a single estimate (with line items + photos) scoped to the org. */
+  getEstimate(organizationId: string, estimateId: string): Promise<EstimateDetail | null>;
+  /** List an organization's active job templates for the estimate template picker. */
+  listJobTemplates(organizationId: string): Promise<JobTemplateRecord[]>;
+  /** Transition a DRAFT estimate to SENT (owner sends the public link). */
+  sendEstimate(
+    organizationId: string,
+    estimateId: string,
   ): Promise<EstimateRecord | null>;
 }
 
@@ -210,11 +267,17 @@ export function roundMoney(value: number): number {
 
 /** USD currency formatting shared by the service and the public page. */
 export function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(
+    value,
+  );
 }
 
 /** Statuses from which a customer may still approve or reject an estimate. */
-export const RESPONDABLE_STATUSES: readonly EstimateStatus[] = ['DRAFT', 'SENT', 'VIEWED'];
+export const RESPONDABLE_STATUSES: readonly EstimateStatus[] = [
+  'DRAFT',
+  'SENT',
+  'VIEWED',
+];
 
 /** Whether an estimate is still open to a customer approve/reject response. */
 export function isEstimateRespondable(status: EstimateStatus): boolean {
@@ -222,8 +285,12 @@ export function isEstimateRespondable(status: EstimateStatus): boolean {
 }
 
 /** Total estimated labor hours = sum of LABOR line quantities (in hours). */
-export function totalLaborHours(items: EstimateLineItemRecord[] | ProcessedLineItem[]): number {
-  return roundMoney(items.filter((i) => i.category === 'LABOR').reduce((s, i) => s + i.quantity, 0));
+export function totalLaborHours(
+  items: EstimateLineItemRecord[] | ProcessedLineItem[],
+): number {
+  return roundMoney(
+    items.filter((i) => i.category === 'LABOR').reduce((s, i) => s + i.quantity, 0),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -276,7 +343,9 @@ export function applyLaborPricing(
       total: 0,
       sortOrder: index,
       aiGenerated: true,
-      aiEvidence: evidence ? `Needs pricing review — ${evidence}` : 'Needs pricing review.',
+      aiEvidence: evidence
+        ? `Needs pricing review — ${evidence}`
+        : 'Needs pricing review.',
     };
   });
 }
@@ -308,7 +377,9 @@ export function computeTotals(
     items.filter((i) => i.category === 'MATERIAL').reduce((sum, i) => sum + i.total, 0),
   );
   const markupAmount = roundMoney((materialsTotal * markupPercent) / 100);
-  const subtotal = roundMoney(laborTotal + materialsTotal + markupAmount - discountAmount);
+  const subtotal = roundMoney(
+    laborTotal + materialsTotal + markupAmount - discountAmount,
+  );
   const taxAmount = roundMoney((subtotal * taxRate) / 100);
   const total = roundMoney(subtotal + taxAmount);
   return { laborTotal, materialsTotal, markupAmount, subtotal, taxAmount, total };

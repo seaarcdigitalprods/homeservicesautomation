@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { promptKey, TestAIProvider } from '@/server/providers/ai';
-import type { StorageProvider, UploadParams, UploadResult } from '@/server/providers/storage';
+import type {
+  StorageProvider,
+  UploadParams,
+  UploadResult,
+} from '@/server/providers/storage';
 
 import {
   applyLaborPricing,
@@ -17,6 +21,7 @@ import {
   type CreateEstimateInput,
   type CreateEstimatePhotoInput,
   type EstimateAIResult,
+  type EstimateDetail,
   type EstimateGenerationDeps,
   type EstimateLineItemCategory,
   type EstimateLineItemRecord,
@@ -24,6 +29,7 @@ import {
   type EstimateRecord,
   type EstimateRepository,
   type EstimateSettings,
+  type EstimateSummary,
   type JobTemplateRecord,
   type PhotoAnalysisResult,
   type PublicEstimateView,
@@ -71,7 +77,9 @@ function makeTemplate(overrides: Partial<JobTemplateRecord> = {}): JobTemplateRe
   };
 }
 
-function makeEstimateAIResult(overrides: Partial<EstimateAIResult> = {}): EstimateAIResult {
+function makeEstimateAIResult(
+  overrides: Partial<EstimateAIResult> = {},
+): EstimateAIResult {
   return {
     title: 'Mini-split installation',
     description: 'Install one 12,000 BTU wall-mounted mini-split system.',
@@ -104,7 +112,9 @@ function makeEstimateAIResult(overrides: Partial<EstimateAIResult> = {}): Estima
   };
 }
 
-function makePhotoExtraction(overrides: Partial<PhotoAIExtraction> = {}): PhotoAIExtraction {
+function makePhotoExtraction(
+  overrides: Partial<PhotoAIExtraction> = {},
+): PhotoAIExtraction {
   return {
     damageLevel: 'MODERATE',
     observations: ['Rust visible on the existing cabinet.'],
@@ -141,12 +151,21 @@ class FakeStorage implements StorageProvider {
 
 /**
  * In-memory repository mirroring the persistence contract so the generation
- * flow (and the public approve/reject contract) can be exercised without a DB.
+ * flow (and the public approve/reject + owner list/get/send contracts) can be
+ * exercised without a DB. Estimates are stored with the extra owner-view
+ * metadata (createdAt, leadId, sentAt) the list/detail methods expose.
  */
+type StoredEstimate = EstimateRecord & {
+  createdAt: Date;
+  leadId: string | null;
+  customerId: string | null;
+  sentAt: Date | null;
+};
+
 class FakeRepository implements EstimateRepository {
   settings = new Map<string, EstimateSettings>();
   templates = new Map<string, JobTemplateRecord>();
-  estimates = new Map<string, EstimateRecord>();
+  estimates = new Map<string, StoredEstimate>();
   photos = new Map<string, EstimatePhotoRecord>();
   createEstimateCalls: CreateEstimateInput[] = [];
   photoAnalysisUpdates = new Map<string, PhotoAnalysisResult>();
@@ -156,7 +175,10 @@ class FakeRepository implements EstimateRepository {
     return this.settings.get(organizationId) ?? null;
   }
 
-  async getJobTemplate(organizationId: string, templateId: string): Promise<JobTemplateRecord | null> {
+  async getJobTemplate(
+    organizationId: string,
+    templateId: string,
+  ): Promise<JobTemplateRecord | null> {
     const tpl = this.templates.get(templateId);
     return tpl && tpl.organizationId === organizationId ? tpl : null;
   }
@@ -176,7 +198,7 @@ class FakeRepository implements EstimateRepository {
       aiGenerated: item.aiGenerated,
       aiEvidence: item.aiEvidence,
     }));
-    const estimate: EstimateRecord = {
+    const estimate: StoredEstimate = {
       id,
       organizationId: input.organizationId,
       status: 'DRAFT',
@@ -197,12 +219,18 @@ class FakeRepository implements EstimateRepository {
       rejectionReason: null,
       lineItems,
       photos: [],
+      createdAt: new Date(),
+      leadId: input.leadId ?? null,
+      customerId: input.customerId ?? null,
+      sentAt: null,
     };
     this.estimates.set(id, estimate);
     return estimate;
   }
 
-  async createEstimatePhoto(input: CreateEstimatePhotoInput): Promise<EstimatePhotoRecord> {
+  async createEstimatePhoto(
+    input: CreateEstimatePhotoInput,
+  ): Promise<EstimatePhotoRecord> {
     const id = `photo-${++this.counter}`;
     const photo: EstimatePhotoRecord = {
       id,
@@ -214,14 +242,33 @@ class FakeRepository implements EstimateRepository {
       aiAnalysis: null,
     };
     this.photos.set(id, photo);
+    const estimate = this.estimates.get(input.estimateId);
+    if (estimate) {
+      this.estimates.set(input.estimateId, {
+        ...estimate,
+        photos: [...estimate.photos, photo],
+      });
+    }
     return photo;
   }
 
-  async updatePhotoAnalysis(photoId: string, analysis: PhotoAnalysisResult): Promise<void> {
+  async updatePhotoAnalysis(
+    photoId: string,
+    analysis: PhotoAnalysisResult,
+  ): Promise<void> {
     const photo = this.photos.get(photoId);
     if (photo) {
       this.photos.set(photoId, { ...photo, aiAnalysis: analysis });
       this.photoAnalysisUpdates.set(photoId, analysis);
+      const estimate = this.estimates.get(photo.estimateId);
+      if (estimate) {
+        this.estimates.set(estimate.id, {
+          ...estimate,
+          photos: estimate.photos.map((p) =>
+            p.id === photoId ? { ...p, aiAnalysis: analysis } : p,
+          ),
+        });
+      }
     }
   }
 
@@ -238,11 +285,14 @@ class FakeRepository implements EstimateRepository {
     };
   }
 
-  async approveEstimate(estimateId: string, accessToken: string): Promise<EstimateRecord | null> {
+  async approveEstimate(
+    estimateId: string,
+    accessToken: string,
+  ): Promise<EstimateRecord | null> {
     const estimate = this.estimates.get(estimateId);
     if (!estimate || estimate.accessToken !== accessToken) return null;
     if (!isEstimateRespondable(estimate.status)) return null;
-    const updated: EstimateRecord = { ...estimate, status: 'APPROVED' };
+    const updated: StoredEstimate = { ...estimate, status: 'APPROVED' };
     this.estimates.set(estimateId, updated);
     return updated;
   }
@@ -256,7 +306,59 @@ class FakeRepository implements EstimateRepository {
     if (!estimate || estimate.accessToken !== accessToken) return null;
     if (!isEstimateRespondable(estimate.status)) return null;
     if (reason.trim().length === 0) return null;
-    const updated: EstimateRecord = { ...estimate, status: 'REJECTED', rejectionReason: reason };
+    const updated: StoredEstimate = {
+      ...estimate,
+      status: 'REJECTED',
+      rejectionReason: reason,
+    };
+    this.estimates.set(estimateId, updated);
+    return updated;
+  }
+
+  async listEstimates(organizationId: string): Promise<EstimateSummary[]> {
+    return [...this.estimates.values()]
+      .filter((e) => e.organizationId === organizationId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((e) => ({
+        id: e.id,
+        status: e.status,
+        title: e.title,
+        total: e.total,
+        version: e.version,
+        createdAt: e.createdAt,
+        customerName: null,
+      }));
+  }
+
+  async getEstimate(
+    organizationId: string,
+    estimateId: string,
+  ): Promise<EstimateDetail | null> {
+    const estimate = this.estimates.get(estimateId);
+    if (!estimate || estimate.organizationId !== organizationId) return null;
+    return {
+      ...estimate,
+      customer: null,
+      leadId: estimate.leadId,
+      sentAt: estimate.sentAt,
+      createdAt: estimate.createdAt,
+    };
+  }
+
+  async listJobTemplates(organizationId: string): Promise<JobTemplateRecord[]> {
+    return [...this.templates.values()]
+      .filter((t) => t.organizationId === organizationId)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async sendEstimate(
+    organizationId: string,
+    estimateId: string,
+  ): Promise<EstimateRecord | null> {
+    const estimate = this.estimates.get(estimateId);
+    if (!estimate || estimate.organizationId !== organizationId) return null;
+    if (estimate.status !== 'DRAFT') return null;
+    const updated: StoredEstimate = { ...estimate, status: 'SENT', sentAt: new Date() };
     this.estimates.set(estimateId, updated);
     return updated;
   }
@@ -283,7 +385,12 @@ function registerEstimateResponse(
   result: EstimateAIResult,
 ): void {
   const key = promptKey(
-    buildEstimateMessages(ESTIMATE_GENERATION_SYSTEM_PROMPT, jobDescription, template, companyName),
+    buildEstimateMessages(
+      ESTIMATE_GENERATION_SYSTEM_PROMPT,
+      jobDescription,
+      template,
+      companyName,
+    ),
   );
   ai.setResponse(key, { content: JSON.stringify(result) });
 }
@@ -340,7 +447,15 @@ describe('estimate generation helpers', () => {
 
   it('flags unpriced items with a bare label when the AI gives no evidence', () => {
     const items = applyLaborPricing(
-      [{ description: 'Disposal fee', category: 'OTHER', quantity: 1, unitPrice: 0, aiEvidence: ' ' }],
+      [
+        {
+          description: 'Disposal fee',
+          category: 'OTHER',
+          quantity: 1,
+          unitPrice: 0,
+          aiEvidence: ' ',
+        },
+      ],
       100,
     );
     expect(items[0]?.aiEvidence).toBe('Needs pricing review.');
@@ -349,8 +464,20 @@ describe('estimate generation helpers', () => {
   it('computes totals with markup on materials and tax on the pre-tax subtotal', () => {
     const items = applyLaborPricing(
       [
-        { description: 'Labor', category: 'LABOR', quantity: 8, unitPrice: 0, aiEvidence: 'hours' },
-        { description: 'Parts', category: 'MATERIAL', quantity: 1, unitPrice: 0, aiEvidence: 'kit' },
+        {
+          description: 'Labor',
+          category: 'LABOR',
+          quantity: 8,
+          unitPrice: 0,
+          aiEvidence: 'hours',
+        },
+        {
+          description: 'Parts',
+          category: 'MATERIAL',
+          quantity: 1,
+          unitPrice: 0,
+          aiEvidence: 'kit',
+        },
       ],
       100,
     );
@@ -428,7 +555,13 @@ describe('generateEstimate', () => {
     const repo = new FakeRepository();
     const { deps, ai } = makeDeps(repo);
     const jobDescription = 'Install a 12k BTU mini-split in the master bedroom.';
-    registerEstimateResponse(ai, jobDescription, null, 'ABC Heating & Cooling', makeEstimateAIResult());
+    registerEstimateResponse(
+      ai,
+      jobDescription,
+      null,
+      'ABC Heating & Cooling',
+      makeEstimateAIResult(),
+    );
 
     const estimate = await generateEstimate(deps, {
       organizationId: ORG_ID,
@@ -488,7 +621,13 @@ describe('generateEstimate', () => {
     const template = makeTemplate();
     repo.templates.set(template.id, template);
     const jobDescription = 'Install a mini-split system.';
-    registerEstimateResponse(ai, jobDescription, template, 'ABC Heating & Cooling', makeEstimateAIResult());
+    registerEstimateResponse(
+      ai,
+      jobDescription,
+      template,
+      'ABC Heating & Cooling',
+      makeEstimateAIResult(),
+    );
 
     const spy = vi.spyOn(ai, 'completeWithSchema');
 
@@ -509,9 +648,20 @@ describe('generateEstimate', () => {
     const repo = new FakeRepository();
     const { deps, ai, storage } = makeDeps(repo);
     const jobDescription = 'Replace a through-wall AC unit.';
-    registerEstimateResponse(ai, jobDescription, null, 'ABC Heating & Cooling', makeEstimateAIResult());
+    registerEstimateResponse(
+      ai,
+      jobDescription,
+      null,
+      'ABC Heating & Cooling',
+      makeEstimateAIResult(),
+    );
     // The first photo's signed URL is signed-1 (FakeStorage counter).
-    registerPhotoResponse(ai, 'https://test-bucket.s3.local/signed-1?expires=900', jobDescription, makePhotoExtraction());
+    registerPhotoResponse(
+      ai,
+      'https://test-bucket.s3.local/signed-1?expires=900',
+      jobDescription,
+      makePhotoExtraction(),
+    );
 
     const buffer = Buffer.from('fake-jpeg-bytes');
     const estimate = await generateEstimate(deps, {
@@ -543,17 +693,41 @@ describe('generateEstimate', () => {
     const repo = new FakeRepository();
     const { deps, ai } = makeDeps(repo);
     const jobDescription = 'Inspect furnace and water heater.';
-    registerEstimateResponse(ai, jobDescription, null, 'ABC Heating & Cooling', makeEstimateAIResult());
-    registerPhotoResponse(ai, 'https://test-bucket.s3.local/signed-1?expires=900', jobDescription, makePhotoExtraction({ damageLevel: 'LIGHT' }));
-    registerPhotoResponse(ai, 'https://test-bucket.s3.local/signed-2?expires=900', jobDescription, makePhotoExtraction({ damageLevel: 'SEVERE' }));
+    registerEstimateResponse(
+      ai,
+      jobDescription,
+      null,
+      'ABC Heating & Cooling',
+      makeEstimateAIResult(),
+    );
+    registerPhotoResponse(
+      ai,
+      'https://test-bucket.s3.local/signed-1?expires=900',
+      jobDescription,
+      makePhotoExtraction({ damageLevel: 'LIGHT' }),
+    );
+    registerPhotoResponse(
+      ai,
+      'https://test-bucket.s3.local/signed-2?expires=900',
+      jobDescription,
+      makePhotoExtraction({ damageLevel: 'SEVERE' }),
+    );
 
     const estimate = await generateEstimate(deps, {
       organizationId: ORG_ID,
       createdById: OWNER_ID,
       jobDescription,
       photos: [
-        { buffer: Buffer.from('a'), contentType: 'image/png', originalName: 'furnace.png' },
-        { buffer: Buffer.from('b'), contentType: 'image/jpeg', originalName: 'heater.jpeg' },
+        {
+          buffer: Buffer.from('a'),
+          contentType: 'image/png',
+          originalName: 'furnace.png',
+        },
+        {
+          buffer: Buffer.from('b'),
+          contentType: 'image/jpeg',
+          originalName: 'heater.jpeg',
+        },
       ],
     });
 
@@ -566,7 +740,13 @@ describe('generateEstimate', () => {
     const repo = new FakeRepository();
     const { deps, ai } = makeDeps(repo);
     const jobDescription = 'Tune up the AC.';
-    registerEstimateResponse(ai, jobDescription, null, 'ABC Heating & Cooling', makeEstimateAIResult());
+    registerEstimateResponse(
+      ai,
+      jobDescription,
+      null,
+      'ABC Heating & Cooling',
+      makeEstimateAIResult(),
+    );
 
     const estimate = await generateEstimate(deps, {
       organizationId: ORG_ID,
@@ -575,8 +755,121 @@ describe('generateEstimate', () => {
     });
 
     expect(estimate.accessToken).toBe(ACCESS_TOKEN);
-    const view = await repo.findEstimateForPublicAccess(estimate.id, estimate.accessToken);
+    const view = await repo.findEstimateForPublicAccess(
+      estimate.id,
+      estimate.accessToken,
+    );
     expect(view?.estimate.id).toBe(estimate.id);
     expect(view?.company.name).toBe('ABC Heating & Cooling');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Owner-facing repository contract (list / get / templates / send)
+// ---------------------------------------------------------------------------
+
+describe('estimate repository owner contract', () => {
+  const OTHER_ORG_ID = '00000000-0000-0000-0000-000000000099';
+
+  async function seedEstimate(
+    repo: FakeRepository,
+    title: string,
+  ): Promise<EstimateRecord> {
+    const ai = new TestAIProvider();
+    const storage = new FakeStorage();
+    const deps: EstimateGenerationDeps = { ai, storage, repo };
+    repo.settings.set(ORG_ID, makeSettings());
+    registerEstimateResponse(
+      ai,
+      title,
+      null,
+      'ABC Heating & Cooling',
+      makeEstimateAIResult({ title }),
+    );
+    return generateEstimate(deps, {
+      organizationId: ORG_ID,
+      createdById: OWNER_ID,
+      jobDescription: title,
+    });
+  }
+
+  it('listEstimates returns the org estimates newest first and is tenant-scoped', async () => {
+    const repo = new FakeRepository();
+    const first = await seedEstimate(repo, 'Mini-split install');
+    // Force a later createdAt so ordering is deterministic.
+    repo.estimates.set(first.id, {
+      ...repo.estimates.get(first.id)!,
+      createdAt: new Date('2026-01-01'),
+    });
+    const second = await seedEstimate(repo, 'Furnace tune-up');
+    repo.estimates.set(second.id, {
+      ...repo.estimates.get(second.id)!,
+      createdAt: new Date('2026-02-01'),
+    });
+
+    const list = await repo.listEstimates(ORG_ID);
+    expect(list).toHaveLength(2);
+    expect(list[0]?.id).toBe(second.id);
+    expect(list[1]?.id).toBe(first.id);
+    expect(list[0]?.title).toBe('Furnace tune-up');
+    expect(list[0]?.total).toBe(second.total);
+    expect(list[0]?.status).toBe('DRAFT');
+
+    expect(await repo.listEstimates(OTHER_ORG_ID)).toEqual([]);
+  });
+
+  it('getEstimate returns the full detail scoped to the org and null otherwise', async () => {
+    const repo = new FakeRepository();
+    const estimate = await seedEstimate(repo, 'Water heater swap');
+
+    const detail = await repo.getEstimate(ORG_ID, estimate.id);
+    expect(detail?.id).toBe(estimate.id);
+    expect(detail?.lineItems).toHaveLength(3);
+    expect(detail?.createdAt).toBeInstanceOf(Date);
+    expect(detail?.sentAt).toBeNull();
+    expect(detail?.customer).toBeNull();
+
+    expect(await repo.getEstimate(OTHER_ORG_ID, estimate.id)).toBeNull();
+    expect(await repo.getEstimate(ORG_ID, 'does-not-exist')).toBeNull();
+  });
+
+  it('listJobTemplates returns active templates for the org, sorted by name', async () => {
+    const repo = new FakeRepository();
+    const hvac = makeTemplate({ id: 'tpl-hvac', name: 'HVAC install', category: 'HVAC' });
+    const plumbing = makeTemplate({
+      id: 'tpl-plumb',
+      name: 'AC tune-up',
+      category: 'HVAC',
+    });
+    repo.templates.set(hvac.id, hvac);
+    repo.templates.set(plumbing.id, plumbing);
+
+    const templates = await repo.listJobTemplates(ORG_ID);
+    expect(templates).toHaveLength(2);
+    expect(templates[0]?.name).toBe('AC tune-up');
+    expect(templates[1]?.name).toBe('HVAC install');
+    expect(await repo.listJobTemplates(OTHER_ORG_ID)).toEqual([]);
+  });
+
+  it('sendEstimate transitions a DRAFT to SENT with a sentAt timestamp', async () => {
+    const repo = new FakeRepository();
+    const estimate = await seedEstimate(repo, 'Duct cleaning');
+
+    const sent = await repo.sendEstimate(ORG_ID, estimate.id);
+    expect(sent?.status).toBe('SENT');
+    expect(sent?.accessToken).toBe(estimate.accessToken);
+
+    const detail = await repo.getEstimate(ORG_ID, estimate.id);
+    expect(detail?.status).toBe('SENT');
+    expect(detail?.sentAt).toBeInstanceOf(Date);
+  });
+
+  it('sendEstimate is a no-op for a non-DRAFT estimate or another org', async () => {
+    const repo = new FakeRepository();
+    const estimate = await seedEstimate(repo, 'Dryer vent clean');
+    await repo.sendEstimate(ORG_ID, estimate.id); // now SENT
+
+    expect(await repo.sendEstimate(ORG_ID, estimate.id)).toBeNull();
+    expect(await repo.sendEstimate(OTHER_ORG_ID, estimate.id)).toBeNull();
   });
 });

@@ -5,6 +5,8 @@ import type {
   CreateEstimateInput,
   CreateEstimatePhotoInput,
   EstimateCompanyBranding,
+  EstimateCustomerSummary,
+  EstimateDetail,
   EstimateLineItemCategory,
   EstimateLineItemRecord,
   EstimatePhotoRecord,
@@ -12,6 +14,7 @@ import type {
   EstimateRepository,
   EstimateSettings,
   EstimateStatus,
+  EstimateSummary,
   JobTemplateDefaultItem,
   JobTemplateRecord,
   PhotoAnalysisResult,
@@ -55,7 +58,9 @@ function statusAllowsResponse(status: EstimateStatus): boolean {
   return (RESPONDABLE_STATUSES as readonly EstimateStatus[]).includes(status);
 }
 
-function toLineItemRecord(row: Prisma.EstimateLineItemGetPayload<{}>): EstimateLineItemRecord {
+function toLineItemRecord(
+  row: Prisma.EstimateLineItemGetPayload<{}>,
+): EstimateLineItemRecord {
   return {
     id: row.id,
     estimateId: row.estimateId,
@@ -108,6 +113,64 @@ function toEstimateRecord(
       .map(toLineItemRecord)
       .sort((a, b) => a.sortOrder - b.sortOrder),
     photos: row.photos.map(toPhotoRecord),
+  };
+}
+
+/** Build a customer contact snapshot from the linked Customer or Lead. */
+function toCustomerSummary(
+  estimate: Prisma.EstimateGetPayload<{
+    include: { customer: true; lead: true };
+  }>,
+): EstimateCustomerSummary | null {
+  if (estimate.customer) {
+    const c = estimate.customer;
+    const address = [c.addressLine1, c.addressLine2, c.city, c.region, c.postalCode]
+      .filter((part) => part && part.trim().length > 0)
+      .join(', ');
+    return {
+      name: c.name,
+      phone: c.phone ?? null,
+      email: c.email ?? null,
+      address: address || null,
+    };
+  }
+  if (estimate.lead) {
+    const l = estimate.lead;
+    return {
+      name: l.customerName ?? 'Unknown customer',
+      phone: l.customerPhone ?? null,
+      email: l.customerEmail ?? null,
+      address: l.customerAddress ?? null,
+    };
+  }
+  return null;
+}
+
+/** Lightweight list row — no line items or photos. */
+function toEstimateSummary(row: Prisma.EstimateGetPayload<{}>): EstimateSummary {
+  return {
+    id: row.id,
+    status: row.status,
+    title: row.title,
+    total: row.total.toNumber(),
+    version: row.version,
+    createdAt: row.createdAt,
+    customerName: null,
+  };
+}
+
+/** Full estimate augmented with the owner-view-only customer/lead/timestamps. */
+function toEstimateDetail(
+  row: Prisma.EstimateGetPayload<{
+    include: { lineItems: true; photos: true; customer: true; lead: true };
+  }>,
+): EstimateDetail {
+  return {
+    ...toEstimateRecord(row),
+    customer: toCustomerSummary(row),
+    leadId: row.leadId,
+    sentAt: row.sentAt,
+    createdAt: row.createdAt,
   };
 }
 
@@ -296,7 +359,11 @@ export function createEstimateRepository(): EstimateRepository {
         await setOrgContext(tx, estimate.organizationId);
         const updated = await tx.estimate.update({
           where: { id: estimateId },
-          data: { status: 'APPROVED', approvedAt: new Date(), viewedAt: estimate.viewedAt ?? new Date() },
+          data: {
+            status: 'APPROVED',
+            approvedAt: new Date(),
+            viewedAt: estimate.viewedAt ?? new Date(),
+          },
           include: { lineItems: true, photos: true },
         });
         return toEstimateRecord(updated);
@@ -320,6 +387,99 @@ export function createEstimateRepository(): EstimateRepository {
             rejectionReason: trimmed,
             viewedAt: estimate.viewedAt ?? new Date(),
           },
+          include: { lineItems: true, photos: true },
+        });
+        return toEstimateRecord(updated);
+      });
+    },
+
+    async listEstimates(organizationId) {
+      const prisma = getBasePrisma();
+      return prisma.$transaction(async (tx) => {
+        await setOrgContext(tx, organizationId);
+        const estimates = await tx.estimate.findMany({
+          where: { organizationId },
+          orderBy: { createdAt: 'desc' },
+        });
+        // Resolve a display customer name per estimate (Customer name > Lead
+        // name > null) without N+1 by fetching the linked rows in two batched
+        // queries keyed by the present foreign ids.
+        const customerIds = estimates
+          .map((e) => e.customerId)
+          .filter(Boolean) as string[];
+        const leadIds = estimates.map((e) => e.leadId).filter(Boolean) as string[];
+        const [customers, leads] = await Promise.all([
+          customerIds.length > 0
+            ? tx.customer.findMany({
+                where: { id: { in: customerIds } },
+                select: { id: true, name: true },
+              })
+            : [],
+          leadIds.length > 0
+            ? tx.lead.findMany({
+                where: { id: { in: leadIds } },
+                select: { id: true, customerName: true },
+              })
+            : [],
+        ]);
+        const customerNameById = new Map(customers.map((c) => [c.id, c.name]));
+        const leadNameById = new Map(leads.map((l) => [l.id, l.customerName]));
+        return estimates.map((row) => {
+          const summary = toEstimateSummary(row);
+          const name =
+            (row.customerId && customerNameById.get(row.customerId)) ??
+            (row.leadId && leadNameById.get(row.leadId)) ??
+            null;
+          return { ...summary, customerName: name };
+        });
+      });
+    },
+
+    async getEstimate(organizationId, estimateId) {
+      const prisma = getBasePrisma();
+      return prisma.$transaction(async (tx) => {
+        await setOrgContext(tx, organizationId);
+        // (organizationId, id) is a composite unique, so this is scoped and
+        // returns null when the estimate belongs to a different tenant.
+        const estimate = await tx.estimate.findUnique({
+          where: { organizationId_id: { organizationId, id: estimateId } },
+          include: {
+            lineItems: { orderBy: { sortOrder: 'asc' } },
+            photos: true,
+            customer: true,
+            lead: true,
+          },
+        });
+        if (!estimate) return null;
+        return toEstimateDetail(estimate);
+      });
+    },
+
+    async listJobTemplates(organizationId) {
+      const prisma = getBasePrisma();
+      return prisma.$transaction(async (tx) => {
+        await setOrgContext(tx, organizationId);
+        const templates = await tx.jobTemplate.findMany({
+          where: { organizationId, isActive: true },
+          orderBy: { name: 'asc' },
+        });
+        return templates.map(toJobTemplate);
+      });
+    },
+
+    async sendEstimate(organizationId, estimateId) {
+      const prisma = getBasePrisma();
+      return prisma.$transaction(async (tx) => {
+        await setOrgContext(tx, organizationId);
+        const estimate = await tx.estimate.findUnique({
+          where: { organizationId_id: { organizationId, id: estimateId } },
+        });
+        if (!estimate) return null;
+        // Only a DRAFT estimate can be sent; SENT/VIEWED/APPROVED/etc. are no-ops.
+        if (estimate.status !== 'DRAFT') return null;
+        const updated = await tx.estimate.update({
+          where: { id: estimateId },
+          data: { status: 'SENT', sentAt: new Date() },
           include: { lineItems: true, photos: true },
         });
         return toEstimateRecord(updated);

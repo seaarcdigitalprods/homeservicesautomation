@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { promptKey, TestAIProvider } from '@/server/providers/ai';
-import type { StorageProvider, UploadParams, UploadResult } from '@/server/providers/storage';
+import type {
+  StorageProvider,
+  UploadParams,
+  UploadResult,
+} from '@/server/providers/storage';
 
 import {
   analyzePhoto,
@@ -17,10 +21,12 @@ import {
 import type {
   CreateEstimateInput,
   CreateEstimatePhotoInput,
+  EstimateDetail,
   EstimatePhotoRecord,
   EstimateRecord,
   EstimateRepository,
   EstimateSettings,
+  EstimateSummary,
   JobTemplateRecord,
   PhotoAnalysisResult,
   PublicEstimateView,
@@ -80,7 +86,9 @@ class FakePhotoRepository implements EstimateRepository {
   async createEstimate(_input: CreateEstimateInput): Promise<EstimateRecord> {
     throw new Error('createEstimate not used by photo-analysis tests');
   }
-  async createEstimatePhoto(input: CreateEstimatePhotoInput): Promise<EstimatePhotoRecord> {
+  async createEstimatePhoto(
+    input: CreateEstimatePhotoInput,
+  ): Promise<EstimatePhotoRecord> {
     const id = `photo-${++this.counter}`;
     const photo: EstimatePhotoRecord = {
       id,
@@ -94,7 +102,10 @@ class FakePhotoRepository implements EstimateRepository {
     this.photos.set(id, photo);
     return photo;
   }
-  async updatePhotoAnalysis(photoId: string, analysis: PhotoAnalysisResult): Promise<void> {
+  async updatePhotoAnalysis(
+    photoId: string,
+    analysis: PhotoAnalysisResult,
+  ): Promise<void> {
     const photo = this.photos.get(photoId);
     if (photo) {
       this.photos.set(photoId, { ...photo, aiAnalysis: analysis });
@@ -110,9 +121,26 @@ class FakePhotoRepository implements EstimateRepository {
   async rejectEstimate(): Promise<EstimateRecord | null> {
     return null;
   }
+  async listEstimates(): Promise<EstimateSummary[]> {
+    return [];
+  }
+  async getEstimate(): Promise<EstimateDetail | null> {
+    return null;
+  }
+  async listJobTemplates(): Promise<JobTemplateRecord[]> {
+    return [];
+  }
+  async sendEstimate(): Promise<EstimateRecord | null> {
+    return null;
+  }
 }
 
-function makeDeps(): { deps: PhotoAnalysisDeps; ai: TestAIProvider; storage: FakeStorage; repo: FakePhotoRepository } {
+function makeDeps(): {
+  deps: PhotoAnalysisDeps;
+  ai: TestAIProvider;
+  storage: FakeStorage;
+  repo: FakePhotoRepository;
+} {
   const ai = new TestAIProvider();
   const storage = new FakeStorage();
   const repo = new FakePhotoRepository();
@@ -144,8 +172,12 @@ describe('photo analysis helpers', () => {
   });
 
   it('rejects an invalid damage level and out-of-range confidence', () => {
-    expect(() => photoAnalysisSchema.parse({ ...makeExtraction(), damageLevel: 'CATASTROPHIC' })).toThrow();
-    expect(() => photoAnalysisSchema.parse({ ...makeExtraction(), confidence: 1.5 })).toThrow();
+    expect(() =>
+      photoAnalysisSchema.parse({ ...makeExtraction(), damageLevel: 'CATASTROPHIC' }),
+    ).toThrow();
+    expect(() =>
+      photoAnalysisSchema.parse({ ...makeExtraction(), confidence: 1.5 }),
+    ).toThrow();
   });
 
   it('wraps an extraction with the human-review label and an ISO timestamp', () => {
@@ -170,8 +202,16 @@ describe('photo analysis helpers', () => {
     const parts = messages[1]!.content;
     expect(Array.isArray(parts)).toBe(true);
     const arr = parts as Array<{ type: string; text?: string; imageUrl?: string }>;
-    expect(arr.some((p) => p.type === 'text' && p.text?.includes('Replace a through-wall AC.'))).toBe(true);
-    expect(arr.some((p) => p.type === 'image' && p.imageUrl === 'https://example.test/photo.jpg')).toBe(true);
+    expect(
+      arr.some(
+        (p) => p.type === 'text' && p.text?.includes('Replace a through-wall AC.'),
+      ),
+    ).toBe(true);
+    expect(
+      arr.some(
+        (p) => p.type === 'image' && p.imageUrl === 'https://example.test/photo.jpg',
+      ),
+    ).toBe(true);
   });
 
   it('notes when no job context is provided', () => {
@@ -180,7 +220,9 @@ describe('photo analysis helpers', () => {
       'https://example.test/photo.jpg',
     );
     const arr = messages[1]!.content as Array<{ type: string; text?: string }>;
-    expect(arr.find((p) => p.type === 'text')?.text).toContain('No additional job context');
+    expect(arr.find((p) => p.type === 'text')?.text).toContain(
+      'No additional job context',
+    );
   });
 });
 
@@ -192,7 +234,12 @@ describe('analyzePhoto', () => {
   it('returns the structured condition assessment for a photo URL', async () => {
     const { deps, ai } = makeDeps();
     const imageUrl = 'https://example.test/photo.jpg';
-    registerPhotoResponse(ai, imageUrl, undefined, makeExtraction({ damageLevel: 'SEVERE' }));
+    registerPhotoResponse(
+      ai,
+      imageUrl,
+      undefined,
+      makeExtraction({ damageLevel: 'SEVERE' }),
+    );
 
     const result = await analyzePhoto(deps, { imageUrl });
 
@@ -212,7 +259,9 @@ describe('analyzePhoto', () => {
       type: string;
       text?: string;
     }>;
-    expect(userParts.find((p) => p.type === 'text')?.text).toContain('Replace a through-wall AC.');
+    expect(userParts.find((p) => p.type === 'text')?.text).toContain(
+      'Replace a through-wall AC.',
+    );
   });
 });
 
@@ -262,13 +311,22 @@ describe('ingestAndAnalyzePhoto', () => {
 
   it('preserves non-jpg extensions in the storage key', async () => {
     const { deps, ai, storage } = makeDeps();
-    registerPhotoResponse(ai, 'https://test-bucket.s3.local/signed-1?expires=900', undefined, makeExtraction());
+    registerPhotoResponse(
+      ai,
+      'https://test-bucket.s3.local/signed-1?expires=900',
+      undefined,
+      makeExtraction(),
+    );
 
     await ingestAndAnalyzePhoto(deps, {
       organizationId: ORG_ID,
       estimateId: ESTIMATE_ID,
       uploadedById: UPLOADER_ID,
-      file: { buffer: Buffer.from('png'), contentType: 'image/png', originalName: 'panel.PNG' },
+      file: {
+        buffer: Buffer.from('png'),
+        contentType: 'image/png',
+        originalName: 'panel.PNG',
+      },
     });
 
     expect(storage.uploads[0]?.key).toMatch(/\.png$/);
@@ -276,13 +334,22 @@ describe('ingestAndAnalyzePhoto', () => {
 
   it('handles filenames without an extension', async () => {
     const { deps, ai, storage } = makeDeps();
-    registerPhotoResponse(ai, 'https://test-bucket.s3.local/signed-1?expires=900', undefined, makeExtraction());
+    registerPhotoResponse(
+      ai,
+      'https://test-bucket.s3.local/signed-1?expires=900',
+      undefined,
+      makeExtraction(),
+    );
 
     await ingestAndAnalyzePhoto(deps, {
       organizationId: ORG_ID,
       estimateId: ESTIMATE_ID,
       uploadedById: UPLOADER_ID,
-      file: { buffer: Buffer.from('img'), contentType: 'image/jpeg', originalName: 'sitephoto' },
+      file: {
+        buffer: Buffer.from('img'),
+        contentType: 'image/jpeg',
+        originalName: 'sitephoto',
+      },
     });
 
     expect(storage.uploads[0]?.key).not.toMatch(/\.[a-z]+$/);
@@ -296,7 +363,11 @@ describe('ingestAndAnalyzePhoto', () => {
         organizationId: ORG_ID,
         estimateId: ESTIMATE_ID,
         uploadedById: UPLOADER_ID,
-        file: { buffer: Buffer.from('img'), contentType: 'image/jpeg', originalName: 'x.jpg' },
+        file: {
+          buffer: Buffer.from('img'),
+          contentType: 'image/jpeg',
+          originalName: 'x.jpg',
+        },
       }),
     ).rejects.toThrow();
   });
