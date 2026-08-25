@@ -1,0 +1,775 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MANAGER
+  RESPONDER
+  VIEWER
+  DISPATCHER
+  TECHNICIAN
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  REMOVED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum CapabilityPurpose {
+  INVITATION
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+enum LeadSource {
+  VOICE_CALL
+  SMS
+  WEB_FORM
+  REFERRAL
+  SOCIAL
+  OTHER
+}
+
+enum LeadStatus {
+  NEW
+  QUALIFYING
+  QUALIFIED
+  SCHEDULED
+  CONVERTED
+  LOST
+  SPAM
+}
+
+enum Urgency {
+  LOW
+  NORMAL
+  HIGH
+  EMERGENCY
+}
+
+enum JobStatus {
+  ESTIMATE_PENDING
+  ESTIMATE_SENT
+  ESTIMATE_APPROVED
+  ESTIMATE_REJECTED
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  INVOICED
+  CANCELLED
+}
+
+enum EstimateStatus {
+  DRAFT
+  SENT
+  VIEWED
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum TechStatus {
+  OFFLINE
+  AVAILABLE
+  EN_ROUTE
+  ON_SITE
+  ON_BREAK
+}
+
+enum CommunicationChannel {
+  SMS
+  EMAIL
+  VOICE
+}
+
+enum CommunicationDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum CommunicationType {
+  LEAD_SCREENING
+  APPOINTMENT_CONFIRMATION
+  APPOINTMENT_REMINDER
+  TECH_EN_ROUTE
+  POST_JOB_FOLLOWUP
+  REVIEW_REQUEST
+  SEASONAL_MAINTENANCE
+  RE_ENGAGEMENT
+  MANUAL
+}
+
+enum ReviewSource {
+  GOOGLE
+  YELP
+  FACEBOOK
+}
+
+enum CampaignType {
+  REVIEW_REQUEST
+  SEASONAL_MAINTENANCE
+  RE_ENGAGEMENT
+  CUSTOM
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  COMPLETED
+  PAUSED
+}
+
+model User {
+  id               String       @id @default(uuid()) @db.Uuid
+  email            String       @unique @db.Citext
+  name             String?
+  passwordHash     String?      @map("password_hash")
+  emailVerifiedAt  DateTime?    @map("email_verified_at") @db.Timestamptz(6)
+  failedLoginCount Int          @default(0) @map("failed_login_count")
+  lockedUntil      DateTime?    @map("locked_until") @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships      Membership[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(uuid()) @db.Uuid
+  userId            String  @map("user_id") @db.Uuid
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refreshToken      String? @map("refresh_token")
+  accessToken       String? @map("access_token")
+  expiresAt         Int?    @map("expires_at")
+  tokenType         String? @map("token_type")
+  scope             String?
+  idToken           String? @map("id_token")
+  sessionState      String? @map("session_state")
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime @db.Timestamptz(6)
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model CapabilityToken {
+  id         String            @id @default(uuid()) @db.Uuid
+  tokenHash  String            @unique @map("token_hash")
+  purpose    CapabilityPurpose
+  targetId   String            @map("target_id") @db.Uuid
+  expiresAt  DateTime          @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime?         @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([purpose, targetId])
+  @@map("capability_tokens")
+}
+
+model Organization {
+  id          String       @id @default(uuid()) @db.Uuid
+  slug        String       @unique
+  name        String
+  timezone    String       @default("UTC")
+  logoUrl     String?      @map("logo_url")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships Membership[]
+
+  @@map("organizations")
+}
+
+model OrganizationSettings {
+  id                      String   @id @default(uuid()) @db.Uuid
+  organizationId          String   @unique @map("organization_id") @db.Uuid
+  companyName             String   @default("") @map("company_name")
+  timezone                String   @default("America/Chicago")
+  businessHours           Json     @default("{}") @map("business_hours")
+  serviceTypes            String[] @default([]) @map("service_types")
+  voiceGreeting           String?  @map("voice_greeting")
+  voiceAiEnabled          Boolean  @default(true) @map("voice_ai_enabled")
+  voiceAiProvider         String   @default("openai") @map("voice_ai_provider")
+  voiceAiModel            String   @default("gpt-4o-mini") @map("voice_ai_model")
+  voiceAiSystemPrompt     String?  @map("voice_ai_system_prompt")
+  emergencyKeywords       String[] @default(["emergency", "flooding", "fire", "gas leak"]) @map("emergency_keywords")
+  onCallTechMembershipId  String?  @map("on_call_tech_membership_id") @db.Uuid
+  smsAutoReplyEnabled     Boolean  @default(true) @map("sms_auto_reply_enabled")
+  smsAutoReplyMessage     String?  @map("sms_auto_reply_message")
+  fromEmail               String?  @map("from_email")
+  fromPhone               String?  @map("from_phone")
+  emailProvider           String   @default("resend") @map("email_provider")
+  brandVoice              String?  @map("brand_voice")
+  defaultMarkupPercent    Decimal  @default(30) @map("default_markup_percent") @db.Decimal(5, 2)
+  defaultTaxRate          Decimal  @default(0) @map("default_tax_rate") @db.Decimal(5, 2)
+  defaultLaborRate        Decimal  @default(100) @map("default_labor_rate") @db.Decimal(10, 2)
+  estimateValidityDays    Int      @default(30) @map("estimate_validity_days")
+  requireEstimateApproval Boolean  @default(false) @map("require_estimate_approval")
+  logoUrl                 String?  @map("logo_url")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@map("organization_settings")
+}
+
+model OnboardingProgress {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @unique @map("organization_id") @db.Uuid
+  currentStep    Int       @default(1) @map("current_step")
+  completedSteps Int[]     @default([]) @map("completed_steps")
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@map("onboarding_progress")
+}
+
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  role           MembershipRole   @default(RESPONDER)
+  status         MembershipStatus @default(ACTIVE)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, id])
+  @@index([userId, status])
+  @@map("memberships")
+}
+
+model Invitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  email          String           @db.Citext
+  role           MembershipRole
+  status         InvitationStatus @default(PENDING)
+  inviterId      String           @map("inviter_id") @db.Uuid
+  expiresAt      DateTime         @map("expires_at") @db.Timestamptz(6)
+  acceptedAt     DateTime?        @map("accepted_at") @db.Timestamptz(6)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, email, status])
+  @@unique([organizationId, id])
+  @@index([organizationId, status, expiresAt])
+  @@map("invitations")
+}
+
+// ---------------------------------------------------------------------------
+// Home services domain models
+// ---------------------------------------------------------------------------
+
+model TwilioNumber {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  phoneNumber    String   @unique @map("phone_number")
+  friendlyName   String?  @map("friendly_name")
+  capabilities   String[] @default(["voice", "sms"])
+  isActive       Boolean  @default(true) @map("is_active")
+  isDefault      Boolean  @default(false) @map("is_default")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@map("twilio_numbers")
+}
+
+model ServiceArea {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  label          String
+  zipCodes       String[] @default([]) @map("zip_codes")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@map("service_areas")
+}
+
+model Lead {
+  id                     String     @id @default(uuid()) @db.Uuid
+  organizationId         String     @map("organization_id") @db.Uuid
+  source                 LeadSource @default(VOICE_CALL)
+  status                 LeadStatus @default(NEW)
+  urgency                Urgency    @default(NORMAL)
+  customerName           String?    @map("customer_name")
+  customerPhone          String?    @map("customer_phone")
+  customerEmail          String?    @map("customer_email")
+  customerAddress        String?    @map("customer_address")
+  serviceType            String?    @map("service_type")
+  serviceDescription     String?    @map("service_description")
+  preferredDate          DateTime?  @map("preferred_date") @db.Timestamptz(6)
+  preferredTimeWindow    String?    @map("preferred_time_window")
+  qualifyingQuestions    Json       @default("{}") @map("qualifying_questions")
+  aiTranscript           String?    @map("ai_transcript")
+  aiSummary              String?    @map("ai_summary")
+  convertedToJobId       String?    @map("converted_to_job_id") @db.Uuid
+  convertedToCustomerId  String?    @map("converted_to_customer_id") @db.Uuid
+  assignedToMembershipId String?    @map("assigned_to_membership_id") @db.Uuid
+  notes                  String?
+  createdAt              DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  callLogs CallLog[]
+  smsLogs  SmsLog[]
+  estimate Estimate?
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, customerPhone])
+  @@map("leads")
+}
+
+model CallLog {
+  id              String                 @id @default(uuid()) @db.Uuid
+  organizationId  String                 @map("organization_id") @db.Uuid
+  leadId          String                 @map("lead_id") @db.Uuid
+  twilioCallSid   String                 @unique @map("twilio_call_sid")
+  callerNumber    String                 @map("caller_number")
+  direction       CommunicationDirection
+  durationSeconds Int?                   @map("duration_seconds")
+  transcript      String?
+  recordingUrl    String?                @map("recording_url")
+  aiHandled       Boolean                @default(false) @map("ai_handled")
+  aiAction        String?                @map("ai_action")
+  outcome         String?
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead Lead @relation(fields: [leadId], references: [id])
+
+  @@unique([organizationId, id])
+  @@index([organizationId, leadId])
+  @@index([organizationId, createdAt])
+  @@map("call_logs")
+}
+
+model SmsLog {
+  id               String                 @id @default(uuid()) @db.Uuid
+  organizationId   String                 @map("organization_id") @db.Uuid
+  leadId           String?                @map("lead_id") @db.Uuid
+  customerId       String?                @map("customer_id") @db.Uuid
+  twilioMessageSid String                 @unique @map("twilio_message_sid")
+  fromNumber       String                 @map("from_number")
+  toNumber         String                 @map("to_number")
+  direction        CommunicationDirection
+  body             String
+  mediaUrls        String[]               @default([]) @map("media_urls")
+  aiHandled        Boolean                @default(false) @map("ai_handled")
+  aiAction         String?                @map("ai_action")
+  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead     Lead?     @relation(fields: [leadId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@unique([organizationId, id])
+  @@index([organizationId, leadId])
+  @@index([organizationId, customerId])
+  @@index([organizationId, createdAt])
+  @@map("sms_logs")
+}
+
+model Customer {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String
+  phone          String?
+  email          String?
+  addressLine1   String?   @map("address_line_1")
+  addressLine2   String?   @map("address_line_2")
+  city           String?
+  region         String?
+  postalCode     String?   @map("postal_code")
+  latitude       Float?
+  longitude      Float?
+  sourceLeadId   String?   @map("source_lead_id") @db.Uuid
+  notes          String?
+  totalJobs      Int       @default(0) @map("total_jobs")
+  lastJobDate    DateTime? @map("last_job_date") @db.Timestamptz(6)
+  tags           String[]  @default([])
+  doNotContact   Boolean   @default(false) @map("do_not_contact")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  jobs           Job[]
+  estimates      Estimate[]
+  communications Communication[]
+  reviews        Review[]
+  smsLogs        SmsLog[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, name])
+  @@index([organizationId, phone])
+  @@index([organizationId, email])
+  @@map("customers")
+}
+
+model Estimate {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  leadId          String?        @unique @map("lead_id") @db.Uuid
+  customerId      String?        @map("customer_id") @db.Uuid
+  jobId           String?        @map("job_id") @db.Uuid
+  templateId      String?        @map("template_id") @db.Uuid
+  status          EstimateStatus @default(DRAFT)
+  title           String
+  description     String?
+  notes           String?
+  laborTotal      Decimal        @default(0) @map("labor_total") @db.Decimal(10, 2)
+  materialsTotal  Decimal        @default(0) @map("materials_total") @db.Decimal(10, 2)
+  markupPercent   Decimal        @default(0) @map("markup_percent") @db.Decimal(5, 2)
+  discountAmount  Decimal        @default(0) @map("discount_amount") @db.Decimal(10, 2)
+  taxRate         Decimal        @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  subtotal        Decimal        @default(0) @db.Decimal(10, 2)
+  total           Decimal        @default(0) @db.Decimal(10, 2)
+  aiGenerated     Boolean        @default(false) @map("ai_generated")
+  aiModelVersion  String?        @map("ai_model_version")
+  accessToken     String         @unique @default(uuid()) @map("access_token") @db.Uuid
+  validUntil      DateTime?      @map("valid_until") @db.Timestamptz(6)
+  sentAt          DateTime?      @map("sent_at") @db.Timestamptz(6)
+  viewedAt        DateTime?      @map("viewed_at") @db.Timestamptz(6)
+  approvedAt      DateTime?      @map("approved_at") @db.Timestamptz(6)
+  rejectedAt      DateTime?      @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason String?        @map("rejection_reason")
+  approvedById    String?        @map("approved_by_id") @db.Uuid
+  createdById     String?        @map("created_by_id") @db.Uuid
+  version         Int            @default(1)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  lead      Lead?              @relation(fields: [leadId], references: [id])
+  customer  Customer?          @relation(fields: [customerId], references: [id])
+  jobs      Job[]
+  lineItems EstimateLineItem[]
+  photos    EstimatePhoto[]
+  auditLogs EstimateAuditLog[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, customerId])
+  @@index([organizationId, leadId])
+  @@map("estimates")
+}
+
+model EstimateLineItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  estimateId     String   @map("estimate_id") @db.Uuid
+  description    String
+  category       String
+  quantity       Decimal  @default(1) @db.Decimal(8, 2)
+  unitPrice      Decimal  @default(0) @map("unit_price") @db.Decimal(10, 2)
+  total          Decimal  @default(0) @db.Decimal(10, 2)
+  sortOrder      Int      @default(0) @map("sort_order")
+  aiGenerated    Boolean  @default(false) @map("ai_generated")
+  aiEvidence     String?  @map("ai_evidence")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  estimate Estimate @relation(fields: [estimateId], references: [id])
+
+  @@unique([organizationId, id])
+  @@index([organizationId, estimateId])
+  @@map("estimate_line_items")
+}
+
+model EstimatePhoto {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  estimateId     String   @map("estimate_id") @db.Uuid
+  storageKey     String   @map("storage_key")
+  originalName   String   @map("original_name")
+  contentType    String   @map("content_type")
+  sizeBytes      Int      @map("size_bytes")
+  aiAnalysis     Json?    @map("ai_analysis")
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  estimate Estimate @relation(fields: [estimateId], references: [id])
+
+  @@unique([organizationId, id])
+  @@index([organizationId, estimateId])
+  @@map("estimate_photos")
+}
+
+model EstimateAuditLog {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  estimateId        String   @map("estimate_id") @db.Uuid
+  action            String
+  actorMembershipId String?  @map("actor_membership_id") @db.Uuid
+  metadata          Json     @default("{}")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  estimate Estimate @relation(fields: [estimateId], references: [id])
+
+  @@unique([organizationId, id])
+  @@index([organizationId, estimateId, createdAt])
+  @@map("estimate_audit_logs")
+}
+
+model JobTemplate {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String
+  description    String?
+  category       String
+  defaultItems   Json     @default("[]") @map("default_items")
+  estimatedHours Decimal? @map("estimated_hours") @db.Decimal(5, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, name])
+  @@map("job_templates")
+}
+
+model Technician {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  membershipId   String?    @map("membership_id") @db.Uuid
+  name           String
+  phone          String?
+  email          String?
+  employeeId     String?    @map("employee_id")
+  skills         String[]   @default([])
+  serviceAreas   String[]   @default([]) @map("service_areas")
+  isActive       Boolean    @default(true) @map("is_active")
+  status         TechStatus @default(OFFLINE)
+  currentLat     Float?     @map("current_lat")
+  currentLng     Float?     @map("current_lng")
+  lastLocationAt DateTime?  @map("last_location_at") @db.Timestamptz(6)
+  color          String?
+  workSchedule   Json       @default("{}") @map("work_schedule")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  jobs Job[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, isActive])
+  @@map("technicians")
+}
+
+model TechUnavailability {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  technicianId   String   @map("technician_id") @db.Uuid
+  title          String?
+  startDate      DateTime @map("start_date") @db.Timestamptz(6)
+  endDate        DateTime @map("end_date") @db.Timestamptz(6)
+  allDay         Boolean  @default(true) @map("all_day")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, technicianId, startDate])
+  @@map("tech_unavailability")
+}
+
+model Job {
+  id                       String    @id @default(uuid()) @db.Uuid
+  organizationId           String    @map("organization_id") @db.Uuid
+  customerId               String    @map("customer_id") @db.Uuid
+  leadId                   String?   @map("lead_id") @db.Uuid
+  estimateId               String?   @map("estimate_id") @db.Uuid
+  technicianId             String?   @map("technician_id") @db.Uuid
+  status                   JobStatus @default(ESTIMATE_PENDING)
+  title                    String
+  description              String?
+  serviceType              String?   @map("service_type")
+  scheduledStart           DateTime? @map("scheduled_start") @db.Timestamptz(6)
+  scheduledEnd             DateTime? @map("scheduled_end") @db.Timestamptz(6)
+  estimatedDurationMinutes Int?      @map("estimated_duration_minutes")
+  actualStart              DateTime? @map("actual_start") @db.Timestamptz(6)
+  actualEnd                DateTime? @map("actual_end") @db.Timestamptz(6)
+  addressLine1             String?   @map("address_line_1")
+  addressLine2             String?   @map("address_line_2")
+  city                     String?
+  region                   String?
+  postalCode               String?   @map("postal_code")
+  latitude                 Float?
+  longitude                Float?
+  priority                 Int       @default(0)
+  notes                    String?
+  checkInNotes             String?   @map("check_in_notes")
+  checkOutNotes            String?   @map("check_out_notes")
+  invoiceNumber            String?   @map("invoice_number")
+  invoiceAmount            Decimal?  @map("invoice_amount") @db.Decimal(10, 2)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer       Customer        @relation(fields: [customerId], references: [id])
+  technician     Technician?     @relation(fields: [technicianId], references: [id])
+  estimate       Estimate?       @relation(fields: [estimateId], references: [id])
+  communications Communication[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, scheduledStart])
+  @@index([organizationId, technicianId, scheduledStart])
+  @@index([organizationId, customerId])
+  @@map("jobs")
+}
+
+model Communication {
+  id                String                 @id @default(uuid()) @db.Uuid
+  organizationId    String                 @map("organization_id") @db.Uuid
+  customerId        String?                @map("customer_id") @db.Uuid
+  jobId             String?                @map("job_id") @db.Uuid
+  channel           CommunicationChannel
+  direction         CommunicationDirection
+  type              CommunicationType
+  subject           String?
+  body              String?
+  templateUsed      String?                @map("template_used")
+  aiGenerated       Boolean                @default(false) @map("ai_generated")
+  externalMessageId String?                @map("external_message_id")
+  idempotencyKey    String?                @unique @map("idempotency_key")
+  externalStatus    String?                @map("external_status")
+  externalResult    Json?                  @map("external_result")
+  status            String                 @default("SENT")
+  statusMetadata    Json                   @default("{}") @map("status_metadata")
+  scheduledAt       DateTime?              @map("scheduled_at") @db.Timestamptz(6)
+  sentAt            DateTime?              @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+  job      Job?      @relation(fields: [jobId], references: [id])
+
+  @@unique([organizationId, id])
+  @@index([organizationId, customerId, createdAt])
+  @@index([organizationId, jobId])
+  @@index([organizationId, type, createdAt])
+  @@map("communications")
+}
+
+model CommunicationTemplate {
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  name           String
+  type           CommunicationType
+  channel        CommunicationChannel
+  subject        String?
+  body           String
+  variables      String[]             @default([])
+  isActive       Boolean              @default(true) @map("is_active")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, name])
+  @@map("communication_templates")
+}
+
+model Campaign {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  type            CampaignType
+  status          CampaignStatus @default(DRAFT)
+  name            String
+  description     String?
+  templateId      String?        @map("template_id") @db.Uuid
+  filterCriteria  Json           @default("{}") @map("filter_criteria")
+  scheduledAt     DateTime?      @map("scheduled_at") @db.Timestamptz(6)
+  startedAt       DateTime?      @map("started_at") @db.Timestamptz(6)
+  completedAt     DateTime?      @map("completed_at") @db.Timestamptz(6)
+  totalRecipients Int            @default(0) @map("total_recipients")
+  sentCount       Int            @default(0) @map("sent_count")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status])
+  @@map("campaigns")
+}
+
+model Review {
+  id                  String       @id @default(uuid()) @db.Uuid
+  organizationId      String       @map("organization_id") @db.Uuid
+  customerId          String?      @map("customer_id") @db.Uuid
+  source              ReviewSource
+  externalId          String       @map("external_id")
+  authorName          String       @map("author_name")
+  rating              Int
+  body                String?
+  permalink           String?
+  publishedAt         DateTime     @map("published_at") @db.Timestamptz(6)
+  responseDraft       String?      @map("response_draft")
+  responseStatus      String?      @map("response_status")
+  responsePublishedAt DateTime?    @map("response_published_at") @db.Timestamptz(6)
+  aiSuggestedResponse String?      @map("ai_suggested_response")
+  aiSentiment         String?      @map("ai_sentiment")
+  aiTopics            String[]     @default([]) @map("ai_topics")
+  flaggedAt           DateTime?    @map("flagged_at") @db.Timestamptz(6)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@unique([organizationId, source, externalId])
+  @@unique([organizationId, id])
+  @@index([organizationId, rating])
+  @@index([organizationId, publishedAt])
+  @@map("reviews")
+}
+
+model ReviewConnection {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  source         ReviewSource
+  label          String
+  credentialRef  String?      @map("credential_ref")
+  state          String       @default("DISCONNECTED")
+  lastSyncedAt   DateTime?    @map("last_synced_at") @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, source])
+  @@unique([organizationId, id])
+  @@map("review_connections")
+}
+
+model AuditEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  action         String
+  targetType     String   @map("target_type")
+  targetId       String?  @map("target_id") @db.Uuid
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, targetType, targetId])
+  @@map("audit_events")
+}
