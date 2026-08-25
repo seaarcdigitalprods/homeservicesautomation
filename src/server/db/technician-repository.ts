@@ -57,6 +57,8 @@ export type TechnicianInput = {
   isActive: boolean;
   color: string | null;
   workSchedule: Record<string, unknown>;
+  /** Optional link to a team membership (ties a roster profile to a signed-in user). */
+  membershipId: string | null;
 };
 
 export interface TechnicianRepository {
@@ -179,6 +181,7 @@ export function createTechnicianRepository(): TechnicianRepository {
         const technician = await tx.technician.create({
           data: {
             organizationId: input.organizationId,
+            membershipId: input.membershipId,
             name: input.name,
             phone: input.phone ?? undefined,
             email: input.email ?? undefined,
@@ -205,6 +208,7 @@ export function createTechnicianRepository(): TechnicianRepository {
         const updated = await tx.technician.update({
           where: { id: technicianId },
           data: {
+            membershipId: input.membershipId,
             name: input.name,
             phone: input.phone ?? undefined,
             email: input.email ?? undefined,

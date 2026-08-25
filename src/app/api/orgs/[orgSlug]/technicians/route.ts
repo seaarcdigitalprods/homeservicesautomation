@@ -43,6 +43,7 @@ const createTechnicianSchema = z.object({
   isActive: z.boolean().default(true),
   color: z.string().nullish(),
   workSchedule: z.record(z.string(), z.unknown()).default({}),
+  membershipId: z.string().nullish(),
 });
 
 export async function POST(
@@ -81,6 +82,7 @@ export async function POST(
     isActive: data.isActive,
     color: data.color ?? null,
     workSchedule: data.workSchedule,
+    membershipId: data.membershipId ?? null,
   };
 
   const repo = createTechnicianRepository();
