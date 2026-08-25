@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
 import Twilio from 'twilio';
 
 import type { LeadScreeningRepository, OrgContext } from './lead-screening';
@@ -102,4 +104,106 @@ export function twimlResponse(twiml: string, status: number = 200): Response {
     status,
     headers: { 'Content-Type': 'text/xml; charset=utf-8' },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Resend (email) webhook signature validation
+// ---------------------------------------------------------------------------
+
+/**
+ * Default replay-tolerance window for Resend webhooks, in seconds. Resend signs
+ * callbacks with the [Standard Webhooks](https://standardwebhooks.com/) scheme
+ * (the same one Svix/`standardwebhooks` use): an HMAC-SHA256 over
+ * `<webhook-id>.<webhook-timestamp>.<raw-body>`, carried on the
+ * `webhook-signature` header as space-separated `v1,<base64>` tokens.
+ */
+export const RESEND_WEBHOOK_TOLERANCE_SECONDS = 5 * 60;
+
+/** Prefix that may precede a base64-encoded Resend webhook signing secret. */
+const RESEND_SECRET_PREFIX = 'whsec_';
+
+/**
+ * Decode a Resend webhook signing secret into the raw HMAC key bytes. The secret
+ * is base64-encoded and may carry an optional `whsec_` prefix (mirrors the
+ * `standardwebhooks` constructor).
+ */
+function decodeResendSecret(secret: string): Buffer {
+  const trimmed = secret.startsWith(RESEND_SECRET_PREFIX)
+    ? secret.slice(RESEND_SECRET_PREFIX.length)
+    : secret;
+  return Buffer.from(trimmed, 'base64');
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a);
+  const bBuf = Buffer.from(b);
+  if (aBuf.length !== bBuf.length) return false;
+  return timingSafeEqual(aBuf, bBuf);
+}
+
+/**
+ * Validate that a Resend webhook callback was signed with the configured secret.
+ * Implements the Standard Webhooks verification:
+ *   1. Require `webhook-id`, `webhook-timestamp`, and `webhook-signature` headers.
+ *   2. Reject timestamps outside the tolerance window (replay protection).
+ *   3. Recompute `base64(HMAC-SHA256(secret, "<id>.<timestamp>.<payload>"))` and
+ *      compare it timing-safely against each `v1,` signature on the header.
+ *
+ * `payload` must be the exact raw request body (bytes preserved). `headers` may
+ * use any casing — keys are lowercased internally.
+ */
+export function validateResendWebhookSignature(args: {
+  secret: string;
+  payload: string;
+  headers: Record<string, string>;
+  toleranceSeconds?: number;
+  /** Injected clock for deterministic replay-window tests. */
+  now?: Date;
+}): boolean {
+  if (!args.secret) return false;
+
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(args.headers)) {
+    headers[key.toLowerCase()] = value;
+  }
+
+  const msgId = headers['webhook-id'];
+  const msgTimestamp = headers['webhook-timestamp'];
+  const msgSignature = headers['webhook-signature'];
+  if (!msgId || !msgTimestamp || !msgSignature) return false;
+
+  const now = Math.floor((args.now ?? new Date()).getTime() / 1000);
+  const timestamp = Number.parseInt(msgTimestamp, 10);
+  if (Number.isNaN(timestamp)) return false;
+  const tolerance = args.toleranceSeconds ?? RESEND_WEBHOOK_TOLERANCE_SECONDS;
+  if (now - timestamp > tolerance || timestamp - now > tolerance) return false;
+
+  const key = decodeResendSecret(args.secret);
+  const toSign = `${msgId}.${msgTimestamp}.${args.payload}`;
+  const expected = createHmac('sha256', key).update(toSign).digest('base64');
+
+  for (const versionedSignature of msgSignature.split(' ')) {
+    const [version, signature] = versionedSignature.split(',');
+    if (version !== 'v1' || !signature) continue;
+    if (safeEqual(signature, expected)) return true;
+  }
+  return false;
+}
+
+/**
+ * Compute the `v1,<base64>` signature for a Resend webhook payload. Exposed so
+ * tests can mint valid signatures without depending on the `standardwebhooks`
+ * runtime — mirroring {@link expectedTwilioSignature}.
+ */
+export function signResendWebhook(args: {
+  secret: string;
+  messageId: string;
+  /** Unix-seconds timestamp (the value placed on the `webhook-timestamp` header). */
+  timestamp: number;
+  payload: string;
+}): string {
+  const key = decodeResendSecret(args.secret);
+  const toSign = `${args.messageId}.${args.timestamp}.${args.payload}`;
+  const signature = createHmac('sha256', key).update(toSign).digest('base64');
+  return `v1,${signature}`;
 }
