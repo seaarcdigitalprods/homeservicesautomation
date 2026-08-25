@@ -63,6 +63,7 @@ export default async function TechnicianDetailPage({ params }: PageProps) {
     isActive: technician.isActive,
     color: technician.color,
     workSchedule: technician.workSchedule,
+    membershipId: technician.membershipId,
   };
 
   return (

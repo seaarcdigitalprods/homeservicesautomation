@@ -2,7 +2,7 @@
 
 import { Plus, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState, useTransition, type FormEvent } from 'react';
+import { useEffect, useState, useTransition, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -88,6 +88,7 @@ export type TechnicianFormValues = {
   isActive: boolean;
   color: string | null;
   workSchedule: Record<string, unknown>;
+  membershipId: string | null;
 };
 
 type TechFormProps = {
@@ -154,6 +155,35 @@ function TechFormBody({ orgSlug, mode, technician, canWrite, onSuccess }: TechFo
   const [workSchedule, setWorkSchedule] = useState<WorkSchedule>(() =>
     parseWorkSchedule(technician?.workSchedule),
   );
+  const [memberships, setMemberships] = useState<{ id: string; label: string }[]>([]);
+  const [membershipId, setMembershipId] = useState<string>(technician?.membershipId ?? '');
+
+  // Active team members are fetched from the team API to populate the
+  // membership link dropdown. Viewers without team:read get an empty list and
+  // the existing link is preserved via the hidden submit input below.
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/orgs/${orgSlug}/team`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const list = (data.members ?? []) as {
+          id: string;
+          email: string;
+          name: string | null;
+          status: string;
+        }[];
+        setMemberships(
+          list
+            .filter((member) => member.status === 'ACTIVE')
+            .map((member) => ({ id: member.id, label: member.name ?? member.email })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [orgSlug]);
 
   function addSkill() {
     const value = skillInput.trim();
@@ -347,6 +377,33 @@ function TechFormBody({ orgSlug, mode, technician, canWrite, onSuccess }: TechFo
           </div>
         </div>
       </div>
+
+      {/* Linked team member */}
+      {memberships.length > 0 ? (
+        <div>
+          <label htmlFor="tech-membership" className="text-xs font-semibold text-muted">
+            Linked team member
+          </label>
+          <select
+            id="tech-membership"
+            value={membershipId}
+            onChange={(event) => setMembershipId(event.target.value)}
+            disabled={pending || readOnly}
+            className={FIELD_CLASS}
+          >
+            <option value="">Not linked</option>
+            {memberships.map((member) => (
+              <option key={member.id} value={member.id}>
+                {member.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-faint">
+            Links this profile to a signed-in teammate for status and job visibility.
+          </p>
+        </div>
+      ) : null}
+      <input type="hidden" name="membershipId" value={membershipId} readOnly />
 
       {/* Work schedule editor */}
       <div>

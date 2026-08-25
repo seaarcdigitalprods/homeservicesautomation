@@ -51,6 +51,7 @@ function technicianInputFromForm(formData: FormData, organizationId: string): Te
     isActive: formData.has('isActive'),
     color: String(formData.get('color') ?? '').trim() || null,
     workSchedule: readWorkSchedule(formData),
+    membershipId: String(formData.get('membershipId') ?? '').trim() || null,
   };
 }
 
@@ -106,6 +107,7 @@ export async function updateTechnicianAction(
       isActive: input.isActive,
       color: input.color,
       workSchedule: input.workSchedule,
+      membershipId: input.membershipId,
     },
   );
   if (!updated) return { ok: false, error: 'This technician could not be found.' };
