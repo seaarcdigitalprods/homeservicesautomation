@@ -1,6 +1,7 @@
 import { getServerSession } from 'next-auth';
 import { notFound, redirect } from 'next/navigation';
 
+import type { MembershipRole } from '@/generated/prisma/client';
 import { authOptions } from '@/lib/auth/options';
 import { activeMemberships, type ActiveOrganization } from '@/lib/auth/service';
 import { withTenantRepository } from '@/server/db';
@@ -10,7 +11,7 @@ export type SessionContext = Readonly<{
   userId: string;
   organizationId: string;
   organizationSlug: string;
-  role: 'OWNER' | 'ADMIN' | 'MANAGER' | 'RESPONDER' | 'VIEWER';
+  role: MembershipRole;
 }>;
 
 export function membershipRoleLabel(role: SessionContext['role']): string {

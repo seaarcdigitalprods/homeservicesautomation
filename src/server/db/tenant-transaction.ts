@@ -1,4 +1,4 @@
-import { Prisma } from '@/generated/prisma/client';
+import { Prisma, type MembershipRole } from '@/generated/prisma/client';
 import { validateRuntimeEnv } from '@/env';
 import { hasPermission, type Permission } from '@/server/permissions/permissions';
 
@@ -13,7 +13,7 @@ type TenantRepository = Readonly<{
   userId: string;
   organizationId: string;
   membershipId: string;
-  role: 'OWNER' | 'ADMIN' | 'MANAGER' | 'RESPONDER' | 'VIEWER';
+  role: MembershipRole;
   db: Prisma.TransactionClient;
 }>;
 
